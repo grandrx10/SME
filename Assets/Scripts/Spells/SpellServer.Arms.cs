@@ -14,7 +14,7 @@ namespace SuddenMageEncounter
     ///    broken 2 voxels round where one lands. Knocked down meanwhile: the rest never fire.
     ///  - Heavenly Slash: 0.3 s crouched, a leap up, posing 1 s in the air (the cut's random angle shows), then a straight
     ///    cut along the aim, longer the further it goes, out to 15 m: every breakable voxel on it is cut, and everyone it
-    ///    touches is struck 4 times for 10, thrown and ragdolled (a killing strike cuts them in two).
+    ///    touches is struck 7 times for 5, thrown and ragdolled (a killing strike cuts them in two).
     ///  - Parry: on guard for 1.5 s. The first damaging blow (not fire) does nothing; instead the parrier dashes straight
     ///    back at whoever dealt it (up to 20 m), untouchable, breaking the voxels in the way, and stabs them: 15, thrown.
     /// </summary>
@@ -22,7 +22,7 @@ namespace SuddenMageEncounter
     {
         class SpinState
         {
-            public PlayerController caster; public Vector3 from, to, dir; public double start; public float time, len, carved;
+            public Combatant caster; public Vector3 from, to, dir; public double start; public float time, len, carved; // (a player, or Ares)
             public readonly HashSet<Combatant> hit = new();
         }
         class WolfState { public PlayerController caster; public double start; public int fired; }
@@ -199,7 +199,7 @@ namespace SuddenMageEncounter
                     Vector3 knock = (away * 0.8f + s.dir * 0.6f).normalized * SpellPlans.SpinKnock + Vector3.up * SpellPlans.SpinKnockUp;
                     Vector3 hips = s.from + s.dir * along + Vector3.up * 0.95f;
                     WorldNet.ServerHammerHit(c.transform.position, away);
-                    Hit(c, me, SpellPlans.SpinDamage, c.transform.position, knock, SpellPlans.SpinRagdoll, from: hips);
+                    Hit(c, me as PlayerController, SpellPlans.SpinDamage, c.transform.position, knock, SpellPlans.SpinRagdoll, from: hips, striker: me);
                 }
             }
         }
@@ -389,6 +389,18 @@ namespace SuddenMageEncounter
             ParryCatch(victim, striker != null ? striker : attacker, point);
 
         /// <summary>
+        /// Every spell's damage asks this last (even what skips <see cref="Hit"/>, like a fireball's direct hit): untouchable
+        /// right now (mid parry dash, submerged, warping...), or caught by Parry on guard. True: none of it lands.
+        /// Burn ticks never set Parry off (only the first touch of fire does).
+        /// </summary>
+        public static bool DamageTurnedAside(Combatant victim, Combatant foe, Vector3 point)
+        {
+            if (victim == null || foe == victim) return false;
+            if (Invulnerable(victim)) return true;
+            return !BurnTicking && foe != null && ParryCatch(victim, foe, point);
+        }
+
+        /// <summary>
         /// A blow or a hold (fire's first touch, a grasp, a hex taking hold, a trap, a tornado...) from <paramref name="foe"/>
         /// is about to land on <paramref name="victim"/>: on guard with Parry, it doesn't, and they dash back at the foe.
         /// Burning afterwards never asks (those ticks aren't blows). True: it's spent, skip it.
@@ -452,7 +464,9 @@ namespace SuddenMageEncounter
                 Vector3 flat = new(d.dir.x, 0f, d.dir.z);
                 Vector3 knock = (flat.sqrMagnitude > 0.01f ? flat.normalized : d.dir) * SpellPlans.ParryKnock + Vector3.up * SpellPlans.ParryKnockUp;
                 WorldNet.ServerParryStrike(point, d.dir);
+                BladeStriking = true;
                 Hit(foe, me, SpellPlans.ParryDamage, point, knock, SpellPlans.ParryRagdoll, from: me.transform.position);
+                BladeStriking = false;
             }
         }
     }

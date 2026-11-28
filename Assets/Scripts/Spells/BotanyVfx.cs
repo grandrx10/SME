@@ -21,6 +21,7 @@ namespace SuddenMageEncounter
             public Bounds bounds;        // everything in it, from its origin
             public bool any;
             public readonly List<string> parts = new();
+            public readonly List<(Mesh mesh, Matrix4x4 m, Material[] mats)> solids = new(); // (each part as made, for the Pine Tree's voxels)
         }
 
         static Template _pot;
@@ -31,6 +32,7 @@ namespace SuddenMageEncounter
             SpellPlans.PotSunflower => "Sunflower",
             SpellPlans.PotCactus => "Cactus",
             SpellPlans.PotPine => "PineTree",
+            SpellPlans.PotCoconut => "Coconut",
             _ => "FlyTrap",
         };
 
@@ -53,7 +55,8 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>Where the plant's own origin (its bottom middle) sits, from the pot's.</summary>
-        public static Vector3 PlantOffset(byte kind) => Plant(kind).bottomWorld - Pot().bottomWorld + Vector3.up * SpellPlans.PlantLift;
+        public static Vector3 PlantOffset(byte kind) => Plant(kind).bottomWorld - Pot().bottomWorld + Vector3.up * SpellPlans.PlantLift
+            - (kind == SpellPlans.PotCoconut ? Vector3.up * (PlantBounds(kind).size.y * SpellPlans.CoconutScale * SpellPlans.CoconutSink) : Vector3.zero); // (sitting down in the pot)
 
         /// <summary>The pot and its plant together, from the pot's origin (a thrown pot's body).</summary>
         public static Bounds Bounds(byte kind)
@@ -67,6 +70,86 @@ namespace SuddenMageEncounter
 
         /// <summary>The plant's head (sunflower face, cactus middle, fly trap mouth), from the pot's origin (the bottom of the pot).</summary>
         public static Vector3 Head(byte kind) => PlantOffset(kind) + Plant(kind).head;
+
+        static List<(Vector3Int cell, Color32 colour)> _pineVoxels;
+
+        /// <summary>
+        /// The Pine Tree as voxels: the user's pine model scaled up to <see cref="SpellPlans.PineHeight"/> tall, each cell
+        /// coloured by the part it's inside. Cells are offsets from the base cell (the one just above the ground at the
+        /// trunk's middle; y 0 up). Worked out the same on every peer, once (straight lines down through each part:
+        /// in between an even number of crossings is inside).
+        /// </summary>
+        public static List<(Vector3Int cell, Color32 colour)> PineVoxels()
+        {
+            if (_pineVoxels != null) return _pineVoxels;
+            _pineVoxels = new List<(Vector3Int, Color32)>();
+            var t = Plant(SpellPlans.PotPine);
+            var b = PlantBounds(SpellPlans.PotPine);
+            if (!t.any || t.solids.Count == 0 || b.size.y < 1e-3f) return _pineVoxels;
+            float S = VoxelWorld.Size, k = SpellPlans.PineHeight / b.size.y;
+            int x0 = Mathf.FloorToInt(b.min.x * k / S) - 1, x1 = Mathf.CeilToInt(b.max.x * k / S) + 1;
+            int z0 = Mathf.FloorToInt(b.min.z * k / S) - 1, z1 = Mathf.CeilToInt(b.max.z * k / S) + 1;
+            int y1 = Mathf.CeilToInt(b.max.y * k / S);
+            var cells = new Dictionary<Vector3Int, Color32>();
+            var hits = new List<(float y, int sub)>();
+            foreach (var (mesh, m, mats) in t.solids)
+            {
+                if (mesh == null) continue;
+                var verts = mesh.vertices;
+                for (int i = 0; i < verts.Length; i++) verts[i] = m.MultiplyPoint3x4(verts[i]);
+                int subs = mesh.subMeshCount;
+                var tris = new int[subs][];
+                for (int s = 0; s < subs; s++) tris[s] = mesh.GetTriangles(s);
+                for (int ox = x0; ox <= x1; ox++)
+                for (int oz = z0; oz <= z1; oz++)
+                {
+                    // the column's middle, in the model's own size (nudged off any edge exactly under it)
+                    float px = ox * S / k + 1.3e-4f, pz = oz * S / k + 0.7e-4f;
+                    hits.Clear();
+                    for (int s = 0; s < subs; s++)
+                    {
+                        var tr = tris[s];
+                        for (int i = 0; i + 2 < tr.Length; i += 3)
+                            if (Crosses(verts[tr[i]], verts[tr[i + 1]], verts[tr[i + 2]], px, pz, out float y)) hits.Add((y, s));
+                    }
+                    if (hits.Count < 2) continue;
+                    hits.Sort((a, c) => a.y.CompareTo(c.y));
+                    for (int h = 0; h + 1 < hits.Count; h += 2)
+                    {
+                        Color32 col = Colour(mats, hits[h].sub);
+                        int lo = Mathf.Max(0, Mathf.CeilToInt(hits[h].y * k / S - 0.5f));
+                        int hi = Mathf.Min(y1, Mathf.FloorToInt(hits[h + 1].y * k / S - 0.5f));
+                        for (int oy = lo; oy <= hi; oy++) cells[new Vector3Int(ox, oy, oz)] = col;
+                    }
+                }
+            }
+            var keys = new List<Vector3Int>(cells.Keys);
+            keys.Sort((a, c) => a.y != c.y ? a.y.CompareTo(c.y) : a.x != c.x ? a.x.CompareTo(c.x) : a.z.CompareTo(c.z)); // (the same order everywhere)
+            foreach (var c in keys) _pineVoxels.Add((c, cells[c]));
+            return _pineVoxels;
+        }
+
+        /// <summary>Does the straight line down through (x, z) cross this triangle, and at what height?</summary>
+        static bool Crosses(Vector3 a, Vector3 b, Vector3 c, float x, float z, out float y)
+        {
+            y = 0f;
+            float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if (Mathf.Abs(d) < 1e-12f) return false;
+            float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+            float v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+            float w = 1f - u - v;
+            if (u < 0f || v < 0f || w < 0f) return false;
+            y = u * a.y + v * b.y + w * c.y;
+            return true;
+        }
+
+        static Color32 Colour(Material[] mats, int sub)
+        {
+            var mat = mats != null && mats.Length > 0 ? mats[Mathf.Min(sub, mats.Length - 1)] : null;
+            if (mat == null) return new Color32(40, 150, 50, 255);
+            Color c = mat.HasProperty("_BaseColor") ? mat.GetColor("_BaseColor") : mat.HasProperty("_Color") ? mat.GetColor("_Color") : Color.white;
+            return c;
+        }
 
         static Template Pot()
         {
@@ -128,7 +211,9 @@ namespace SuddenMageEncounter
                 if (mf == spike) continue;
                 var mr = mf.GetComponent<MeshRenderer>();
                 var mats = mr != null ? mr.sharedMaterials : null;
-                var part = AddPart(t, mf.name, Object.Instantiate(mf.sharedMesh), mats, toLocal * mf.transform.localToWorldMatrix);
+                var copy = Object.Instantiate(mf.sharedMesh);
+                var part = AddPart(t, mf.name, copy, mats, toLocal * mf.transform.localToWorldMatrix);
+                t.solids.Add((copy, toLocal * mf.transform.localToWorldMatrix, mats));
 
                 // the head: the sunflower's yellow face, the fly trap's two jaws
                 bool isHead = kind == SpellPlans.PotSunflower ? IsYellow(mats) : kind == SpellPlans.PotFlyTrap && IsJaw(mf.name);
@@ -289,7 +374,7 @@ namespace SuddenMageEncounter
         void LateUpdate()
         {
             // (and gone with Ephemerate: no collisions at all)
-            bool eaten = _c != null && _c.IsSpawned && _c.IsAlive && (_c.Status.Value.Eaten(WorldNet.Now) || _c.Status.Value.Ephemeral(WorldNet.Now));
+            bool eaten = _c != null && _c.IsSpawned && _c.IsAlive && (_c.Status.Value.Eaten(WorldNet.Now) || _c.Status.Value.Ephemeral(WorldNet.Now) || _c.Status.Value.Carried(WorldNet.Now));
             if (eaten == _off) return;
             _off = eaten;
             _cols ??= GetComponents<Collider>();
@@ -349,9 +434,14 @@ namespace SuddenMageEncounter
             Quaternion rot = WorldNet.PotRotation(_fx, now);
             var holder = WorldNet.FindCombatant(_fx.caster);
             // (held: it's in the hands, wherever the animation has them: see SpellPlans.PotPoint)
+            // the Coconut: grown, the pot is turned so its top (and the coconut) faces the aim
+            if (_fx.kind == SpellPlans.PotCoconut && _fx.phase == WorldNet.PotHeld && holder != null)
+            {
+                Vector3 aim = SpellPlans.CoconutAim(holder, pos);
+                rot = Quaternion.Slerp(rot, Quaternion.FromToRotation(Vector3.up, aim) * rot, SpellPlans.CoconutTurn(t));
+            }
             transform.SetPositionAndRotation(pos, rot);
             float size = _fx.phase == WorldNet.PotHeld && holder != null ? SpellPlans.BodyGrow(holder) * SpellPlans.SmallScale(holder) : 1f;
-            if (_fx.kind == SpellPlans.PotPine) size *= SpellPlans.PinePotScale(t); // (popped: the pot and tree grow huge together)
             transform.localScale = Vector3.one * size;
 
             // phasing in, and out at the end
@@ -364,20 +454,21 @@ namespace SuddenMageEncounter
             // the plant grows up out of the pot
             float g = Mathf.Clamp01((t - SpellPlans.PotAppear * 0.5f) / SpellPlans.PotGrow);
             g = 1f - (1f - g) * (1f - g) * (1f - g);
-            float big = _fx.kind == SpellPlans.PotPine ? SpellPlans.PineSize(t) : 1f; // (the Pine Tree grows on, then pops)
-            _plant.localScale = Vector3.one * Mathf.Max(0.001f, g * (1f + 0.12f * Mathf.Sin(g * Mathf.PI)) * big);
+            float grown = _fx.kind == SpellPlans.PotCoconut ? SpellPlans.CoconutInPot(t) * Mathf.Min(1f, t / SpellPlans.PotAppear) // (grows over 2 s; a new one after each shot)
+                : g * (1f + 0.12f * Mathf.Sin(g * Mathf.PI));
+            _plant.localScale = Vector3.one * Mathf.Max(0.001f, grown);
             // the stem sways gently (the cactus barely)
-            float sway = _fx.kind == SpellPlans.PotCactus ? 1.2f : _fx.kind == SpellPlans.PotPine ? 2f : 4.5f;
+            float sway = _fx.kind == SpellPlans.PotCactus ? 1.2f : _fx.kind == SpellPlans.PotPine ? 2f : _fx.kind == SpellPlans.PotCoconut ? 0f : 4.5f;
             _plant.localRotation = Quaternion.Euler(Mathf.Sin(t * 2.3f) * sway, Mathf.Sin(t * 1.1f) * sway * 0.6f, Mathf.Sin(t * 1.7f + 1f) * sway * 0.8f);
             _plant.localPosition = _plantAt;
-            if (_fx.kind == SpellPlans.PotPine) Pine(t);
 
             // the Sunflower: brighter and brighter, then the beam
             float glow = 0f;
             if (_fx.kind == SpellPlans.PotSunflower)
             {
                 glow = Mathf.Clamp01((t - SpellPlans.PotGrow) / SpellPlans.FlowerGlow);
-                bool beam = _fx.ended < 0 && _fx.phase == WorldNet.PotHeld && t >= SpellPlans.FlowerLaserStart && t < SpellPlans.FlowerLaserEnd && holder != null;
+                // (held, or set down: a sunflower only leaves the hands set down upright, facing its caster's aim)
+                bool beam = _fx.ended < 0 && (_fx.phase == WorldNet.PotHeld || _fx.phase == WorldNet.PotFlying) && t >= SpellPlans.FlowerLaserStart && t < SpellPlans.FlowerLaserEnd && holder != null;
                 if (beam) Beam(holder, now, t);
                 else HideBeam();
             }
@@ -400,37 +491,6 @@ namespace SuddenMageEncounter
                 r.SetPropertyBlock(_mpb);
             }
         }
-
-        bool _popped;
-
-        /// <summary>The Pine Tree: shaking harder and harder before it pops (jolting about its base), then the pop itself.</summary>
-        void Pine(float t)
-        {
-            float k = SpellPlans.PineShaking(t);
-            if (k > 0f)
-            {
-                // fast random jolts (not a smooth wobble): violent, as the card says
-                float a = 14f * k * k;
-                _plant.localRotation *= Quaternion.Euler(Random.Range(-a, a), Random.Range(-a * 0.5f, a * 0.5f), Random.Range(-a, a));
-                _plant.localPosition = _plantAt + new Vector3(Random.Range(-1f, 1f), 0f, Random.Range(-1f, 1f)) * (0.03f * k);
-            }
-            if (_popped || t < SpellPlans.PineBurstAt || _fx.ended >= 0) return;
-            _popped = true;
-            Vector3 root = _plant.position, up = _plant.up;
-            var b = PotModel.PlantBounds(SpellPlans.PotPine);
-            float reach = Mathf.Max(b.extents.x, b.extents.z) * SpellPlans.PineBig;
-            // a burst at its foot as wide as the big tree's lowest branches, a ring along the ground, a big jolt
-            EnergyBurst.Create(root + up * (b.size.y * SpellPlans.PineBig * 0.25f), new EnergyBurst.Settings
-            {
-                flashSize = reach, flashTime = 0.14f, sparkCount = 18, sparkSize = 0.35f,
-                sparkSpeed = new Vector2(6f, 13f), sparkLife = 0.35f, colour = PineGreen,
-            });
-            Ripple.Create(root + Vector3.up * 0.05f, 0.4f, reach, 0.35f, 0.1f);
-            CameraRig.ShakeFrom(root, 0.7f, 0.35f);
-        }
-
-        /// <summary>The pine's burst: a bright needle green.</summary>
-        static readonly Color PineGreen = new(0.5f, 3.2f, 0.9f, 1f);
 
         /// <summary>Someone is inside this fly trap right now.</summary>
         bool Eating(double now)

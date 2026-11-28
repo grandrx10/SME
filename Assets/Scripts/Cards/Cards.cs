@@ -27,11 +27,14 @@ namespace SuddenMageEncounter
         SmallifyHex = 70, Sunflower = 71, Cactus = 72, FlyTrap = 73,
         CompressedShot = 74, Ephemerate = 75, CloudStep = 76, Submerge = 77, BubbleBomb = 78,
         HammerSpin = 79, Wolfgang = 80, HeavenlySlash = 81, Parry = 82, SpeedDemon = 83,
-        Hammerang = 84, PineTree = 85,
+        Hammerang = 84, PineTree = 85, Coconut = 86, TrueBlade = 87,
+        Zeus = 88, Demeter = 89, Apollo = 90, Ares = 91,
+        SeismicStomp = 92, PowerUp = 93, FinalForm = 94, CheckPoint = 95, AoE = 96, DoT = 97,
+        FlurryOfBlows = 98, KnuckleDown = 99, SecondWind = 100, LDPB = 101,
     }
 
     /// <summary>Saved with cards: append new elements at the end, never reorder. (Weapon is retired: no card is one any more.)</summary>
-    public enum Element : byte { Flame, Arcane, Lightning, Wind, Ground, Tarot, Water, Weapon, Necromancy, Hex, Botany, Blade, Gun, Hammer }
+    public enum Element : byte { Flame, Arcane, Lightning, Wind, Ground, Tarot, Water, Weapon, Necromancy, Hex, Botany, Blade, Gun, Hammer, Pantheon, Meta, Hands }
 
     /// <summary>What a card costs to cast (shown top right: a bubble for mana, a heart for health, a P for a passive card that is never cast).</summary>
     public enum CostType : byte { Mana, Health, Passive }
@@ -168,7 +171,7 @@ namespace SuddenMageEncounter
             {
                 id = CardId.TheMagician, name = "The Magician", element = Element.Tarot, costType = CostType.Mana, cost = 3,
                 rarity = Rarity.Rare,
-                description = "Double Mana regeneration for a short period of time.", castOnPress = true,
+                description = "Gain mana regen while near enemies. Cancelled upon taking or dealing damage, or casting.", castOnPress = true,
             },
             new()
             {
@@ -292,7 +295,7 @@ namespace SuddenMageEncounter
             },
             new()
             {
-                id = CardId.TheHermit, name = "The Hermit", element = Element.Tarot, costType = CostType.Mana, cost = 5,
+                id = CardId.TheHermit, name = "The Hermit", element = Element.Tarot, costType = CostType.Mana, cost = 4,
                 rarity = Rarity.Common,
                 description = "Summon walls of Ground around you. Can be cast while in Ragdoll.",
             },
@@ -310,7 +313,7 @@ namespace SuddenMageEncounter
             },
             new()
             {
-                id = CardId.TheHangedMan, name = "The Hanged Man", element = Element.Tarot, costType = CostType.Health, cost = 10,
+                id = CardId.TheHangedMan, name = "The Hanged Man", element = Element.Tarot, costType = CostType.Health, cost = 5,
                 rarity = Rarity.Common,
                 description = "A noose yanks you high into the air. Can be cast while in Ragdoll.", castOnPress = true,
             },
@@ -408,7 +411,7 @@ namespace SuddenMageEncounter
             {
                 id = CardId.TheWorld, name = "The World", element = Element.Tarot, costType = CostType.Mana, cost = 10,
                 rarity = Rarity.Secret,
-                description = "Encase you and your enemy in The World, and fight to the death.", castOnPress = true,
+                description = "Encase you and your enemy in The World.", castOnPress = true,
             },
             new()
             {
@@ -478,7 +481,7 @@ namespace SuddenMageEncounter
             },
             new()
             {
-                id = CardId.MindHex, name = "Mind Hex", element = Element.Hex, costType = CostType.Mana, cost = 7,
+                id = CardId.MindHex, name = "Mind Hex", element = Element.Hex, costType = CostType.Mana, cost = 8,
                 rarity = Rarity.Rare,
                 description = "Apply Mind Hex to an enemy. Staying nearby grants control of their body.", castOnPress = true,
             },
@@ -492,13 +495,13 @@ namespace SuddenMageEncounter
             {
                 id = CardId.Sunflower, name = "Sunflower", element = Element.Botany, costType = CostType.Mana, cost = 6,
                 rarity = Rarity.Common,
-                description = "Summon a sunflower that releases a powerful beam.", castOnPress = true,
+                description = "Summon a sunflower that releases a powerful beam. Cast again to drop.", castOnPress = true,
             },
             new()
             {
-                id = CardId.Cactus, name = "Cactus", element = Element.Botany, costType = CostType.Mana, cost = 3,
+                id = CardId.Cactus, name = "Cactus", element = Element.Botany, costType = CostType.Mana, cost = 4,
                 rarity = Rarity.Common,
-                description = "Summon a cactus that hurts enemies on touch.", castOnPress = true,
+                description = "Summon a cactus that hurts enemies on touch. Cast again to throw.", castOnPress = true,
             },
             new()
             {
@@ -520,7 +523,7 @@ namespace SuddenMageEncounter
             },
             new()
             {
-                id = CardId.CloudStep, name = "Cloud Step", element = Element.Wind, costType = CostType.Mana, cost = 2,
+                id = CardId.CloudStep, name = "Cloud Step", element = Element.Wind, costType = CostType.Mana, cost = 1,
                 rarity = Rarity.Common,
                 description = "Perform a leap.", castOnPress = true,
             },
@@ -568,17 +571,112 @@ namespace SuddenMageEncounter
             },
             new()
             {
-                id = CardId.Hammerang, name = "Hammerang", element = Element.Hammer, costType = CostType.Mana, cost = 4,
+                id = CardId.Hammerang, name = "Hammerang", element = Element.Hammer, costType = CostType.Mana, cost = 3,
                 rarity = Rarity.Rare,
                 description = "Throw out a boomeranging hammer.", castOnPress = true,
             },
-            // Pine Tree: out of the game for now (its id and code stay). To bring it back, put this entry back in:
-            // new()
-            // {
-            //     id = CardId.PineTree, name = "Pine Tree", element = Element.Botany, costType = CostType.Mana, cost = 8,
-            //     rarity = Rarity.Epic,
-            //     description = "Summon a pine tree sapling that grows big. Cast again to throw.", castOnPress = true,
-            // },
+            new()
+            {
+                id = CardId.PineTree, name = "Pine Tree", element = Element.Botany, costType = CostType.Mana, cost = 6,
+                rarity = Rarity.Epic,
+                description = "Summon a pine tree that grows big. Cast again to drop.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.Coconut, name = "Coconut", element = Element.Botany, costType = CostType.Mana, cost = 4,
+                rarity = Rarity.Common,
+                description = "Launch coconuts. Cast again to drop.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.TrueBlade, name = "True Blade", element = Element.Blade, costType = CostType.Mana, cost = 1,
+                rarity = Rarity.Secret,
+                description = "Summon an invisible slash. Landing it on an enemy raises its cost by 1 and evolves it.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.Zeus, name = "Zeus", element = Element.Pantheon, costType = CostType.Mana, cost = 6,
+                rarity = Rarity.Common,
+                description = "Summon a storm of Lightning around you.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.Demeter, name = "Demeter", element = Element.Pantheon, costType = CostType.Mana, cost = 3,
+                rarity = Rarity.Rare,
+                description = "Summon a bush of wheat that hides players.",
+            },
+            new()
+            {
+                id = CardId.Apollo, name = "Apollo", element = Element.Pantheon, costType = CostType.Mana, cost = 5,
+                rarity = Rarity.Common,
+                description = "Summon a row of song that grants allies speed and damages enemies.",
+            },
+            new()
+            {
+                id = CardId.Ares, name = "Ares", element = Element.Pantheon, costType = CostType.Mana, cost = 10,
+                rarity = Rarity.Epic,
+                description = "Summon Ares at the cost of your health.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.SeismicStomp, name = "Seismic Stomp", element = Element.Ground, costType = CostType.Mana, cost = 4,
+                rarity = Rarity.Common,
+                description = "Slam the ground.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.PowerUp, name = "Power-Up", element = Element.Meta, costType = CostType.Mana, cost = 3,
+                rarity = Rarity.Common,
+                description = "Become slightly faster, jump slightly higher and take slightly less damage.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.FinalForm, name = "Final Form", element = Element.Meta, costType = CostType.Mana, cost = 0,
+                rarity = Rarity.Epic,
+                description = "Consume all mana to enter a final form.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.CheckPoint, name = "Check Point", element = Element.Meta, costType = CostType.Mana, cost = 3,
+                rarity = Rarity.Rare,
+                description = "Leave behind a marker that you can return to. Cast again to return.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.AoE, name = "AoE", element = Element.Meta, costType = CostType.Mana, cost = 3,
+                rarity = Rarity.Common,
+                description = "Deal damage and knockback in an AoE around you.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.DoT, name = "DoT", element = Element.Meta, costType = CostType.Mana, cost = 5,
+                rarity = Rarity.Common,
+                description = "Deal damage over time.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.FlurryOfBlows, name = "Flurry of Blows", element = Element.Hands, costType = CostType.Mana, cost = 3,
+                rarity = Rarity.Common,
+                description = "Unleashes a short range Flurry of Blows. Costs 3 mana a second.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.KnuckleDown, name = "Knuckle Down", element = Element.Hands, costType = CostType.Mana, cost = 4,
+                rarity = Rarity.Rare,
+                description = "Punch downwards to kick up the Ground.",
+            },
+            new()
+            {
+                id = CardId.SecondWind, name = "Second Wind", element = Element.Hands, costType = CostType.Mana, cost = 0,
+                rarity = Rarity.Common,
+                description = "Regenerate health instead of mana.", castOnPress = true,
+            },
+            new()
+            {
+                id = CardId.LDPB, name = "L.D.P.B.", element = Element.Hands, costType = CostType.Mana, cost = 8,
+                rarity = Rarity.Epic,
+                description = "Grab an enemy player, lift them onto your shoulders, before breaking their back.", castOnPress = true,
+            },
         };
 
         /// <summary>The card that comes along with this one (None: nothing does): any card that places flame bombs brings Remote Detonation.</summary>
@@ -701,7 +799,8 @@ namespace SuddenMageEncounter
             CardId.FlameBombToss => SpellPlans.TossTime,                       // both hands thrown forward
             CardId.NecromaticBlast => SpellPlans.NecroCharge,                  // the ball gathers, then it's thrown
             CardId.ShatterHex or CardId.StasisHex or CardId.MindHex or CardId.SmallifyHex => SpellPlans.HexCast, // the left hand points
-            CardId.Sunflower or CardId.Cactus or CardId.FlyTrap => SpellPlans.PotGrow, // the pot phases in, the plant grows (then held: no other card meanwhile)
+            CardId.Sunflower or CardId.Cactus or CardId.FlyTrap or CardId.Coconut => SpellPlans.PotGrow, // the pot phases in, the plant grows (then held: no other card meanwhile)
+            CardId.TrueBlade => SpellPlans.TrueWindup + 0.1f,                  // (each level's own: SpellPlans.TrueCastTime)
             CardId.CompressedShot => 0.2f,                                     // the flick of the hand (the charge was held before)
             CardId.Ephemerate => SpellPlans.EphemTime,                         // gone
             CardId.CloudStep => 0.15f,
@@ -713,6 +812,20 @@ namespace SuddenMageEncounter
             CardId.Parry => SpellPlans.ParryWindow,                            // on guard (cut short if it deflects)
             CardId.Hammerang => SpellPlans.RangCast,                           // the left hand out, then the throw
             CardId.PineTree => SpellPlans.PotGrow,                             // the pot phases in, the sapling grows (then held: no other card meanwhile)
+            CardId.Zeus => SpellPlans.ZeusCast,                                // the left hand raised to the sky (then the circles come on their own)
+            CardId.Demeter => SpellPlans.WheatRaise,                           // both hands raised halfway
+            CardId.Apollo => SpellPlans.SongCrouch,                            // crouched to the ground (rooted)
+            CardId.Ares => SpellPlans.AresKneel,                               // on both knees, praying (rooted)
+            CardId.SeismicStomp => 0.2f,                                       // (the dive itself: the cast is over once it starts)
+            CardId.PowerUp => 0.1f,
+            CardId.FinalForm => SpellPlans.FinalKneel,                         // on both knees (rooted)
+            CardId.CheckPoint => SpellPlans.MarkClasp,
+            CardId.AoE => 0.25f,
+            CardId.DoT => 0.3f,
+            CardId.FlurryOfBlows => 0.2f,                                      // (then held: see the channel)
+            CardId.KnuckleDown => SpellPlans.KnuckleSlamTime,
+            CardId.SecondWind => 0.3f,
+            CardId.LDPB => 0.4f,
             _ => 0.3f,
         };
 
@@ -745,6 +858,9 @@ namespace SuddenMageEncounter
             Element.Blade => new Color(0.87f, 0.9f, 0.95f), // steel silver-white
             Element.Gun => new Color(0.5f, 0.53f, 0.6f), // gunmetal
             Element.Hammer => new Color(0.66f, 0.6f, 0.56f), // iron
+            Element.Pantheon => new Color(0.95f, 0.77f, 0.3f), // olympian gold
+            Element.Meta => new Color(0.25f, 0.82f, 0.76f), // turquoise
+            Element.Hands => new Color(0.95f, 0.6f, 0.38f), // warm skin orange
             _ => new Color(0.82f, 0.68f, 0.5f), // Ground: light brown
         };
 

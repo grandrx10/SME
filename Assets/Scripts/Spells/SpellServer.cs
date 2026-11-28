@@ -89,6 +89,9 @@ namespace SuddenMageEncounter
             ResetBotany();
             ResetGale();
             ResetArms();
+            ResetTrue();
+            ResetPantheon();
+            ResetMeta();
             ResetHazards();
         }
 
@@ -241,6 +244,8 @@ namespace SuddenMageEncounter
                     }
                 }
                 RedirectFireballs(g, now);
+                RedirectStars(g, net, Inside);
+                RedirectCoconuts(g, Inside);
                 RedirectBombs(g, net, now, Inside);
             }
         }
@@ -643,7 +648,7 @@ namespace SuddenMageEncounter
         {
             Vector3 fwd = Quaternion.Euler(0f, dummy.ViewYaw, 0f) * Vector3.forward, chest = dummy.transform.position + Vector3.up * 0.3f;
             float far = SpellPlans.FireballRange;
-            if (SweepBall(dummy.NetworkObjectId, chest, fwd, far, 0.4f, out var hit, out _)) far = Mathf.Max(1f, hit.distance + 0.4f);
+            if (SweepBall(dummy.NetworkObjectId, chest, fwd, far, 0.4f, out var hit, out _, false)) far = Mathf.Max(1f, hit.distance + 0.4f);
             return chest + fwd * far - ball;
         }
 
@@ -748,10 +753,11 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>A ball sweep against the world and bodies (not <paramref name="owner"/>'s).</summary>
-        static bool SweepBall(ulong owner, Vector3 from, Vector3 dir, float dist, float radius, out RaycastHit best, out Combatant victim)
+        static bool SweepBall(ulong owner, Vector3 from, Vector3 dir, float dist, float radius, out RaycastHit best, out Combatant victim, bool shot = true)
         {
             best = default;
             victim = null;
+            if (shot) ShotPastFlowers(owner, from, from + dir * dist, radius); // (a set-down Sunflower it goes through wilts)
             int mask = Layers.EnvironmentMask | (1 << Layers.Hitbox);
             int n = Physics.SphereCastNonAlloc(from, radius, dir, Hits, dist, mask, QueryTriggerInteraction.Collide);
             float bestDist = float.MaxValue;
@@ -905,9 +911,13 @@ namespace SuddenMageEncounter
                     Vector3 feet = c.FeetPosition, ab = Vector3.up * 1.9f * c.transform.localScale.y;
                     float u = Mathf.Clamp01(Vector3.Dot(point - feet, ab) / ab.sqrMagnitude);
                     if ((point - (feet + ab * u)).magnitude > blast) continue;
-                    Burn(c, me, me.transform.position);
+                    // charged: more burns at once (1, 2 from a second, 3 at full), and thrown harder
+                    int burns = SpellPlans.EscapeBurns(e.held);
+                    for (int b = 0; b < burns; b++) Burn(c, me, me.transform.position);
+                    float k = SpellPlans.EscapeHitScale(e.held);
                     Vector3 away = new Vector3(d.x, 0f, d.z).sqrMagnitude > 0.01f ? new Vector3(d.x, 0f, d.z).normalized : fwd;
-                    Hit(c, me, 0f, c.transform.position, away * 10f + Vector3.up * 6f, 1f, from: me.transform.position, card: CardId.ExplosiveEscape);
+                    Hit(c, me, 0f, c.transform.position, (away * SpellPlans.EscapeHitKnock + Vector3.up * SpellPlans.EscapeHitKnockUp) * k,
+                        SpellPlans.EscapeHitRagdoll * Mathf.Lerp(1f, 1.5f, k - 1f), from: me.transform.position, card: CardId.ExplosiveEscape);
                 }
                 // the ground in front is blasted out and flung, and scorched round it
                 Scorch(SpellPlans.EscapeCraterCentre(point), Mathf.RoundToInt(SpellPlans.EscapeCrater4 * size), Mathf.RoundToInt(SpellPlans.EscapeSinge4 * size), 10f);
@@ -1067,6 +1077,8 @@ namespace SuddenMageEncounter
             InterruptBotany(pc, knocked);
             InterruptGale(pc, knocked);
             InterruptArms(pc, knocked);
+            InterruptTrue(pc, knocked);
+            InterruptHands(pc, knocked);
             if (knocked) { FizzleGuns(pc); FreeGrasp(pc); }
             Dashes.RemoveAll(d => d.caster == pc);
             if (knocked) Siphons.RemoveAll(s => s.caster == pc);
@@ -1104,6 +1116,8 @@ namespace SuddenMageEncounter
             FizzleArcana(pc);
             FizzleTarot3(pc, now);
             FizzleBombs(pc);
+            FizzlePantheon(pc);
+            FizzleMeta(pc);
             shown |= FizzleNecro(pc, now);
             shown |= FizzleHex(pc);
             PendingWaves.RemoveAll(p => p.caster == pc);
@@ -1262,9 +1276,29 @@ namespace SuddenMageEncounter
                 case CardId.Cactus:
                 case CardId.FlyTrap:
                 case CardId.PineTree:
+                case CardId.Coconut:
                     return CastBotany(caster, card, now);
+                case CardId.Zeus:
+                case CardId.Demeter:
+                case CardId.Apollo:
+                case CardId.Ares:
+                    return CastPantheon(caster, card, yaw, now);
+                case CardId.PowerUp:
+                case CardId.FinalForm:
+                case CardId.CheckPoint:
+                case CardId.AoE:
+                case CardId.DoT:
+                    return CastMeta(caster, card, targetId, now);
+                case CardId.SeismicStomp:
+                case CardId.FlurryOfBlows:
+                case CardId.KnuckleDown:
+                case CardId.SecondWind:
+                case CardId.LDPB:
+                    return CastHands(caster, card, target, targetId, now);
                 case CardId.Hammerang:
                     return CastRang(caster, now);
+                case CardId.TrueBlade:
+                    return CastTrue(caster, target, targetId, now);
                 case CardId.CompressedShot:
                 case CardId.Ephemerate:
                 case CardId.CloudStep:
@@ -1343,7 +1377,7 @@ namespace SuddenMageEncounter
                 }
                 case CardId.SummonWall:
                 {
-                    var plan = SpellPlans.PlanWall(world, target, yaw);
+                    var plan = SpellPlans.PlanWall(world, target, yaw, caster.IsFinal ? SpellPlans.FinalWallScale : 1); // (Final Form: twice the size)
                     if (!plan.valid) return false;
                     // nothing gets summoned inside someone's barrier
                     StripBarrierCells(plan.cells, plan.values);
@@ -1612,6 +1646,9 @@ namespace SuddenMageEncounter
             TickBotany(now, Time.deltaTime);
             TickGale(now);
             TickArms(now);
+            TickTrue(now);
+            TickPantheon(now);
+            TickMeta(now, Time.deltaTime);
             TickHazards(now, Time.deltaTime);
             TickShields(now); // last: whoever was thrown back by one
         }
@@ -1725,6 +1762,7 @@ namespace SuddenMageEncounter
             bool throws = ragdoll > 0f || knock.sqrMagnitude > 0f;
             if (damage <= 0f && throws && ShieldStops(victim, by, src, card)) return true;
             ulong who = attacker != null ? attacker.OwnerClientId : Combatant.NoAttacker;
+            if (damage > 0f) NoteBladeHit(victim, attacker); // (a blade's: its kill counts towards finding True Blade)
             Vector3 dir = knock.sqrMagnitude > 0.01f ? knock.normalized : Vector3.up;
             // (if it kills, the body is thrown by the same knock as a ragdoll)
             if (damage > 0f && victim.ServerApplyDamage(damage, who, point, dir, -1, knock.magnitude, DeathCause.Spell, cutNormal, bore, guarded: Guards(victim, by, src), by: by))

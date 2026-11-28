@@ -210,6 +210,14 @@ namespace SuddenMageEncounter
 
             if (Tarot) { Slam(t - from, R); return; }
 
+            // standing inside it (at any height, as the beam strikes): the screen goes blue at the edges
+            var me = PlayerController.Local;
+            if (me != null && me.IsAlive && t <= until)
+            {
+                Vector3 d = me.transform.position - _fx.center;
+                if (new Vector2(d.x, d.z).magnitude <= R) JudgmentGlare.Hold(t >= from ? 1f : 0.4f);
+            }
+
             // flare: the circle burns white-hot just before the beam
             bool flare = t >= draw && t < from;
             _circle.SetColour(flare ? (Tarot ? TarotFlare : Flare) * (1f + 0.3f * Mathf.Sin(Time.time * 40f)) : Line);

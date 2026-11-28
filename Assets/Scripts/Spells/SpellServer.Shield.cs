@@ -5,7 +5,7 @@ namespace SuddenMageEncounter
 {
     /// <summary>
     /// The arcane shield: whatever comes at someone from the side they're holding it out to hurts it instead of them.
-    /// Damage past what it has left goes on to them, and with it the knockback. What only throws or grabs costs it eight
+    /// Damage past what it has left goes on to them, and with it the knockback. What only throws or grabs costs it five
     /// times the spell's mana. Anyone close whose spell it stopped is thrown back.
     /// Not stopped: auras and gazes, map hazards and falls, judgment beams, a tornado's lift (its damage is), hexes, burns already going, The Chariot (running into them or carrying them off).
     /// Death's charge is stopped, but takes the whole shield.
@@ -41,7 +41,7 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>
-        /// Something that only throws or grabs (no damage): does the shield stop it? It costs it 8 x the card's mana; more
+        /// Something that only throws or grabs (no damage): does the shield stop it? It costs it 5 x the card's mana; more
         /// than it has left breaks it and gets through. The throw that comes with damage the shield just took is free.
         /// </summary>
         static bool ShieldStops(Combatant victim, Combatant by, Vector3 from, CardId card)

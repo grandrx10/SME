@@ -81,7 +81,7 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>The same look on SME/ToonFade (colours and toon settings carried over).</summary>
-        static Material Fade(Material from)
+        internal static Material Fade(Material from)
         {
             if (from != null && Faded.TryGetValue(from, out var m)) return m;
             var shader = Shader.Find("SME/ToonFade");

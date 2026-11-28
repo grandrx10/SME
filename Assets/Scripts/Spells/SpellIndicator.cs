@@ -183,6 +183,39 @@ namespace SuddenMageEncounter
             End();
         }
 
+        /// <summary>Demeter: the field of wheat round your feet.</summary>
+        public void ShowWheat(Vector3 feet)
+        {
+            Begin();
+            var gold = new Color(1f, 0.85f, 0.4f, 1f);
+            AddRing(feet + Vector3.up * 0.06f, SpellPlans.WheatRadius, gold);
+            AddRing(feet + Vector3.up * 0.06f, SpellPlans.WheatRadius * 0.66f, new Color(gold.r, gold.g, gold.b, 0.5f));
+            End();
+        }
+
+        /// <summary>Knuckle Down: the patch in front it hits (fuller as it charges).</summary>
+        public void ShowKnuckle(Vector3 feet, Vector3 dir, float charge)
+        {
+            Begin();
+            dir.y = 0f;
+            dir = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector3.forward;
+            float len = SpellPlans.KnuckleHitLength;
+            AddBox(feet + dir * (len * 0.5f) + Vector3.up * 0.05f, Quaternion.LookRotation(dir), new Vector3(SpellPlans.KnuckleHitWidth, 0.02f, len),
+                new Color(1f, 0.7f, 0.45f, 1f), 0.05f + 0.15f * charge);
+            End();
+        }
+
+        /// <summary>Apollo: the strip of ground the song rolls along.</summary>
+        public void ShowSong(Vector3 feet, Vector3 dir)
+        {
+            Begin();
+            dir.y = 0f;
+            dir = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector3.forward;
+            float len = SpellPlans.SongRange;
+            AddBox(feet + dir * (len * 0.5f) + Vector3.up * 0.05f, Quaternion.LookRotation(dir), new Vector3(SpellPlans.SongWidth, 0.02f, len), new Color(1f, 0.85f, 0.4f, 1f), 0.08f);
+            End();
+        }
+
         /// <summary>Tug: the gust where it starts, and the corridor it blows back along to you.</summary>
         public void ShowTug(Vector3 from, Vector3 to)
         {

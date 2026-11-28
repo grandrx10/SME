@@ -142,6 +142,7 @@ namespace SuddenMageEncounter
                 ReflectPellets(h, me, net, now);
                 ReflectWolfBullets(h, me, now);
                 ReflectBombs(h, me, net, now);
+                ReflectCoconuts(h, me);
                 // mana missiles (they stop tracking and fly straight back out)
                 foreach (var v in Volleys)
                 {

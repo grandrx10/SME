@@ -56,7 +56,11 @@ namespace SuddenMageEncounter
         /// <summary>Inside someone's fly trap: can't move or cast.</summary>
         public bool Eaten => IsSpawned && Status.Value.Eaten(WorldNet.Now);
         /// <summary>A hex (or a fly trap) has hold of it: can't cast.</summary>
-        public bool Hexed => HeldStill || MindHeld || Eaten;
+        public bool Hexed => HeldStill || MindHeld || Eaten || Grabbed || Carried;
+        /// <summary>Held over someone's shoulders (L.D.P.B.): no moving, no casting (not ragdolled).</summary>
+        public bool Carried => IsSpawned && Status.Value.Carried(WorldNet.Now);
+        /// <summary>Held up by the head (True Blade): no moving, no casting.</summary>
+        public bool Grabbed => IsSpawned && WorldNet.Now < Status.Value.GrabUntil;
         /// <summary>Whose side this body is on: its own, or (one of the Undead) its master's (whose own master's, if they've been raised too).</summary>
         public ulong Team
         {
@@ -132,6 +136,7 @@ namespace SuddenMageEncounter
             if (GetComponent<DeathBodyFx>() == null) gameObject.AddComponent<DeathBodyFx>();
             if (GetComponent<EatenBodyFx>() == null) gameObject.AddComponent<EatenBodyFx>();
             if (GetComponent<GaleBodyFx>() == null) gameObject.AddComponent<GaleBodyFx>();
+            if (GetComponent<TrueBodyFx>() == null) gameObject.AddComponent<TrueBodyFx>();
             if (GetComponent<Tarot3BodyFx>() == null) gameObject.AddComponent<Tarot3BodyFx>();
             if (GetComponent<GraspBodyFx>() == null) gameObject.AddComponent<GraspBodyFx>();
             if (GetComponent<HexBodyFx>() == null) gameObject.AddComponent<HexBodyFx>();
@@ -172,6 +177,7 @@ namespace SuddenMageEncounter
             if (!IsServer || Dead.Value || dmg <= 0f) return false;
             var source = PlayerController.ServerFind(attacker);
             if (RaisedAgainst(source, this)) return false; // (an Undead never hurts its master's teammates)
+            if (cause == DeathCause.Spell && SpellServer.DamageTurnedAside(this, source != null ? source : by, point)) return false; // parried, or untouchable
             if (Teammates(source, this)) dmg *= SpellPlans.TeamDamage; // friendly fire
             if (DamageScale != null) dmg = DamageScale(this, attacker, dmg); // Empress / Emperor
             if (dmg <= 0f) return false;
@@ -184,6 +190,7 @@ namespace SuddenMageEncounter
             float before = Health.Value;
             Health.Value = Mathf.Max(0f, Health.Value - dmg);
             OnServerDamaged(dmg);
+            if (source != null && source != this) SpellServer.DispelMagician(source); // (The Magician ends on hurting someone)
             Damaged?.Invoke(this, attacker, before - Health.Value); // Justice, The Moon
             // tell whoever did it (damage number + hit marker on their screen): the hit's own damage, not just the
             // health that happened to be left (a 15-damage rock finishing someone on 1 HP showed "1")

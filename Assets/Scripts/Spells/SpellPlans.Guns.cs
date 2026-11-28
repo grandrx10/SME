@@ -35,7 +35,7 @@ namespace SuddenMageEncounter
         // ---------------------------------------------------------------- Sebastian
         public const float SebCharge = 0.75f;                // held this long before it will fire
         public const float SebLength = 75f, SebRadius = 0.5f; // the shot: a round-ended cylinder
-        public const float SebDamage = 50f;
+        public const float SebDamage = 35f;
         public const float SebKnock = 26f, SebKnockUp = 7f, SebRagdoll = 1.8f; // thrown hard along the shot
         public const float SebWindup = 0.3f;                 // let go: the gun charges up this long, then fires (ragdolled meanwhile: it doesn't)
         public const float SebRecover = 0.3f;                // standing up, the gun fading, before moving again

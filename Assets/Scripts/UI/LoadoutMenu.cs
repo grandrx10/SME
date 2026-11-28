@@ -388,15 +388,27 @@ namespace SuddenMageEncounter
                 var cell = UIFactory.Rect("Secret", grid);
                 SecretCard.Add(cell, cellW, _root, CardId.TheWorld);
             }
+            // True Blade waits, blacked out, at the end of a complete set of Blade cards: found after 5 blade kills
+            bool blade = Collection.TrueBladeHunt, bladeShown = false;
+            void BladeCell()
+            {
+                bladeShown = true;
+                var cell = UIFactory.Rect("Secret", grid);
+                SecretCard.Add(cell, cellW, _root, CardId.TrueBlade,
+                    () => Collection.BladeKills >= Collection.BladeKillsNeeded,
+                    () => Mathf.Min(Collection.BladeKills, Collection.BladeKillsNeeded) + "/" + Collection.BladeKillsNeeded + " Blade Kills");
+            }
             foreach (var (id, free) in copies)
             {
                 var info = Cards.Get(id);
                 if (secret && !secretShown && current == Element.Tarot && info.element != Element.Tarot) SecretCell();
+                if (blade && !bladeShown && current == Element.Blade && info.element != Element.Blade) BladeCell();
                 if (current != info.element) HeadingsUpTo(info.element);
                 var cell = UIFactory.Rect("Cell", grid);
                 AddCard(cell, id, cellW, -1, free);
             }
             if (secret && !secretShown && current == Element.Tarot) SecretCell();
+            if (blade && !bladeShown && current == Element.Blade) BladeCell();
             HeadingsUpTo(null); // types after the last one you own
 
             var track = UIFactory.Image("Scrollbar", area, new Color(1, 1, 1, 0.06f));

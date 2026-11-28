@@ -136,6 +136,9 @@ namespace SuddenMageEncounter
             ClearBotany(pc, In);
             ClearGale(pc, In);
             ClearArms(pc, In);
+            ClearTrue(pc);
+            ClearPantheon(pc, In);
+            ClearMeta(pc, In);
             TowersS.RemoveAll(t => t.caster == pc || In(t.foot) || t.start < 0 && In(VoxelWorld.Current != null ? VoxelWorld.Current.CellCenter(t.baseCell) : Vector3.zero));
             var net = WorldNet.Instance;
             for (int i = SwarmsS.Count - 1; i >= 0; i--)
@@ -197,6 +200,7 @@ namespace SuddenMageEncounter
             if (HoldingPot(pc)) return true; // a pot in both hands
             if (Submerged(pc)) return true;  // under Submerge's pool
             if (RifleOut(pc)) return true; // charging Sebastian
+            if (Flurrying(pc)) return true; // throwing punches
             return false;
         }
 
@@ -206,7 +210,9 @@ namespace SuddenMageEncounter
             if (pc == null) return;
             if (card == CardId.GrappleHook) foreach (var h in HooksS.ToArray()) if (h.caster == pc) EndHook(h);
             if (card == CardId.FlyTrap) ThrowPot(pc, SpellPlans.PotFlyTrap);
-            if (card == CardId.PineTree) ThrowPot(pc, SpellPlans.PotPine);
+            if (card == CardId.Cactus) ThrowPot(pc, SpellPlans.PotCactus);
+            if (card == CardId.CheckPoint) ReturnToMark(pc);
+            if (card == CardId.Sunflower || card == CardId.Coconut || card == CardId.PineTree) PlantPot(pc, SpellPlans.PotKind(card));
             if (card == CardId.Submerge) CancelSubmerge(pc);
             if (card == CardId.TheHangedMan) EndHang(pc);
         }
@@ -226,6 +232,8 @@ namespace SuddenMageEncounter
 
             if (ChariotsS.Exists(c => c.caster == pc)) flow = ManaState.Held;
             if (SubsS.Exists(s => s.caster == pc)) flow = ManaState.Sunk; // under Submerge (or diving in): no regeneration
+            flow = HandsFlow(pc, flow); // Flurry of Blows, Second Wind
+            if (pc.Status.Value.Final) flow = ManaState.Held; // Final Form: no mana at all
             if (pc.Mana.Value.Flow != flow) pc.Mana.Value = pc.Mana.Value.WithFlow(now, flow);
         }
 

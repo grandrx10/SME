@@ -54,6 +54,8 @@ namespace SuddenMageEncounter
         {
             // one of the Undead: nothing but a bite
             if (IsUndead) return slot == 0 ? CardId.InfectiousBite : CardId.None;
+            // Final Form: its own three cards, free
+            if (IsFinal) return slot switch { 0 => CardId.InfectiousBite, 1 => CardId.SummonWall, 2 => CardId.Judgement, _ => CardId.None };
             var c = IsSpawned ? Hand[slot] : Loadouts.Selected.Get(slot);
             if (c == CardId.TheFool && IsSpawned && FoolCards.Value[slot] != CardId.None) return FoolCards.Value[slot];
             return c;
@@ -63,15 +65,37 @@ namespace SuddenMageEncounter
         public int Temperance => IsUndead ? 0 : Cards.TemperanceCount(IsSpawned ? Hand : EquippedCards.From(Loadouts.Selected));
 
         /// <summary>What this card costs this player.</summary>
-        public int CostOf(CardInfo info) => info == null ? 0 : info.cost;
+        public int CostOf(CardInfo info) => info == null ? 0 : info.id == CardId.TrueBlade ? Mathf.Max(1, (int)TrueLevel.Value) : info.cost;
+
+        /// <summary>True Blade's level (and cost): 1 at each spawn, up by one each time a cast of it lands (server writes).</summary>
+        public readonly NetworkVariable<byte> TrueLevel = new(1);
+
+        /// <summary>Server: True Blade 5 took hold of someone: stop the rush and hold them up.</summary>
+        public void ServerTrueGrab() => TrueGrabRpc();
+
+        [Rpc(SendTo.Owner)]
+        void TrueGrabRpc()
+        {
+            if (Motor != null) { Motor.EndSiphon(); Motor.Root(SpellPlans.TrueGrabTime); }
+            if (Caster != null) Caster.PlayPose(SpellPose.TrueGrab);
+        }
+
+        /// <summary>Server: a blade's kill of a player (it counts towards finding True Blade, on this player's PC).</summary>
+        public void ServerBladeKill() => BladeKillRpc();
+
+        [Rpc(SendTo.Owner)]
+        void BladeKillRpc() => Collection.CountBladeKill();
 
         /// <summary>The most mana this player can hold: 10, +3 per Temperance; the Undead only 5.</summary>
         public byte ManaCap => IsUndead ? SpellPlans.UndeadMana : (byte)(ManaState.Max + SpellPlans.TemperanceMana * Temperance);
 
-        public override float MaxHealth => IsUndead ? SpellPlans.UndeadHealth : maxHealth + Cards.HealthBonus(IsSpawned ? Hand : EquippedCards.From(Loadouts.Selected));
+        public override float MaxHealth => IsUndead ? SpellPlans.UndeadHealth : IsFinal ? Status.Value.FinalMax : maxHealth + Cards.HealthBonus(IsSpawned ? Hand : EquippedCards.From(Loadouts.Selected));
 
         /// <summary>Is this slot showing a free card rolled by The Fool?</summary>
         public bool IsFoolCard(int slot) => IsSpawned && Hand[slot] == CardId.TheFool && FoolCards.Value[slot] != CardId.None;
+
+        /// <summary>In Final Form (its own cards, free, no mana).</summary>
+        public bool IsFinal => IsSpawned && Status.Value.Final;
 
         public override string FeedName => DisplayName;
         public override int FeedColor => BodyColor == 255 ? -1 : BodyColor;
@@ -508,8 +532,9 @@ namespace SuddenMageEncounter
             if (IsSpawned && Status.Value.Taken(WorldNet.Now)) return; // gone into The World: nothing until it's ready
             if (!IsAlive || slot >= Loadout.Slots || !MatchManager.CastingAllowedFor(this) || Trapped || Grasped || Hexed || Pinned || SpellServer.InBubble(this)) return;
             var card = (CardId)cardByte;
-            bool free = IsFoolCard(slot) && FoolCards.Value[slot] == card;
-            if (IsUndead ? CardInSlot(slot) != card : !free && Hand[slot] != card) return;
+            bool free = IsFoolCard(slot) && FoolCards.Value[slot] == card || IsFinal; // (Final Form's cards cost nothing)
+            if (IsUndead || IsFinal ? CardInSlot(slot) != card : !free && Hand[slot] != card) return;
+            if (IsFinal && WorldNet.Now - _serverLastCast[slot] < SpellPlans.FinalCooldown - 0.15) return; // (each of its cards: its own 3 s)
             if (Cards.IsPassive(card)) return; // Temperance works just by being there
             // the die over your head, a breath still going: nothing else meanwhile
             if (SpellServer.BusyChanneling(this)) return;
@@ -520,7 +545,7 @@ namespace SuddenMageEncounter
             // Warp Space's second portal: free, no cooldown
             bool secondPortal = card == CardId.WarpSpace && SpellServer.PortalRecastReady(this);
             if (secondPortal) free = true;
-            if (now - _serverLastCast[slot] < Cards.Cooldown - 0.15 && !(free && card == CardId.WarpSpace)) return;
+            if (now - _serverLastCast[slot] < Cards.Cooldown - 0.15 && !(free && card == CardId.WarpSpace) && card != CardId.CloudStep) return; // (Cloud Step: no cooldown)
             // one card at a time (a little slack for lag) -- except Attraction and Repulsion cast together, which fuse
             if (now < _serverCastingUntil - 0.15 && !SpellServer.FuseReady(this, card)) return;
             // cost (a little slack for clock differences); a Fool card is free
@@ -537,6 +562,7 @@ namespace SuddenMageEncounter
             }
             else if (!SpellServer.Cast(this, card, target, yaw, targetId)) return;
             else _serverLastCast[slot] = now;
+            if (card != CardId.TheMagician) SpellServer.DispelMagician(this); // (The Magician ends when you cast anything else)
             _serverCastingUntil = now + (SpellServer.CastTimeOverride >= 0f ? SpellServer.CastTimeOverride : Cards.CastTime(card));
             SpellServer.CastTimeOverride = -1f;
             ServerLowerShield(false); // (its owner lowers it too)
@@ -701,7 +727,7 @@ namespace SuddenMageEncounter
         void NoteKnockdown() { if (_combo.NoteKnockdown()) ServerComboBreak(); }
 
         /// <summary>Server, every frame: lying ragdolled too long within the window breaks the combo.</summary>
-        void TickComboBreak() { if (_combo.Tick(IsAlive, IsRagdolled && !LungingView && !HeldStill && !SpellServer.SkyFlung(this))) ServerComboBreak(); } // (a bite's own lunge, or the Wheel's throw, doesn't count)
+        void TickComboBreak() { if (_combo.Tick(IsAlive, IsRagdolled && !LungingView && !HeldStill && !Grabbed && !Carried && !SpellServer.SkyFlung(this))) ServerComboBreak(); } // (a bite's own lunge, or the Wheel's throw, doesn't count)
 
         /// <summary>Server: thrown by the kick of our own shotgun. Interrupts nothing, but counts for combo breaks like any knockdown.</summary>
         public void ServerRecoil(Vector3 velocity, float ragdollSeconds)
@@ -820,12 +846,14 @@ namespace SuddenMageEncounter
         void OnHammerSwing()
         {
             if (Caster != null && Caster.Pose == SpellPose.HammerLeap) Caster.PlayPose(SpellPose.HammerSlam);
+            if (Caster != null && Caster.Pose == SpellPose.TrueLeap) Caster.PlayPose(SpellPose.TrueSlam);
         }
 
         /// <summary>Owner: Descending Hammer touched down — the server smashes the ground and hits everyone round it.</summary>
         void OnHammerLanded(Vector3 point, Vector3 normal)
         {
             if (Caster != null && Caster.Pose == SpellPose.HammerLeap) Caster.PlayPose(SpellPose.HammerSlam);
+            if (Caster != null && Caster.Pose == SpellPose.TrueLeap) Caster.PlayPose(SpellPose.TrueSlam);
             HammerSlamRpc(point, normal);
         }
 
@@ -1157,7 +1185,8 @@ namespace SuddenMageEncounter
         {
             if (_barrierReported) return;
             // inside a World: whatever its sphere swallowed (lava, the drop under the arena) can't reach us
-            if (Motor.Held || WorldNet.InsideWorld(transform.position)) { _outsideFor = 0f; return; }
+            // (in a fly trap: held in its mouth, wherever that's poked; let out back in the arena: SpellServer.SafeRelease)
+            if (Motor.Held || WorldNet.InsideWorld(transform.position) || Status.Value.Eaten(WorldNet.Now)) { _outsideFor = 0f; return; }
             _outsideFor = ArenaLimits.Outside(transform.position) ? _outsideFor + Time.deltaTime : 0f;
             bool below = transform.position.y < Practice.KillYAt(transform.position);
             if (SkyWrap.Near(transform.position) is { } sky)
@@ -1248,6 +1277,7 @@ namespace SuddenMageEncounter
             ServerRefillShield(true);
             // mana starts counting at manaFrom (before then it reads as this value: 0 during the countdown)
             Mana.Value = new ManaState { Value = Mathf.Min(mana, ManaCap), Time = manaFrom, Cap = ManaCap };
+            TrueLevel.Value = 1; // (True Blade starts over)
             FoolCards.Value = default;
             TrappedBy.Value = 0;
             PinnedBy.Value = 0;
@@ -1292,7 +1322,7 @@ namespace SuddenMageEncounter
             if (LastRagdoll) Destroy(LastRagdoll);
             if (IsOwner)
             {
-                BlindOverlay.Clear(); DeathGloom.Clear();
+                BlindOverlay.Clear(); DeathGloom.Clear(); JudgmentGlare.Clear();
                 _teleportCounter++;
                 _barrierReported = false;
                 _outsideFor = 0f;
@@ -1444,6 +1474,30 @@ namespace SuddenMageEncounter
         [Rpc(SendTo.Server)]
         void BreathStopRpc() => SpellServer.StopBreath(this);
 
+        // ---------------- Hands cards, Seismic Stomp (owner) ----------------
+
+        /// <summary>Owner: let go of Flurry of Blows.</summary>
+        public void RequestFlurryStop() => FlurryStopRpc();
+
+        [Rpc(SendTo.Server)]
+        void FlurryStopRpc() => SpellServer.StopFlurry(this);
+
+        /// <summary>Owner: Seismic Stomp came down here.</summary>
+        public void RequestStompLand(Vector3 point) => StompLandRpc(point);
+
+        [Rpc(SendTo.Server)]
+        void StompLandRpc(Vector3 point) => SpellServer.StompLand(this, point);
+
+        /// <summary>Owner: L.D.P.B. at the top of the rise (the glint), and where the dive came down.</summary>
+        public void RequestLdpbGlint() => LdpbGlintRpc();
+        public void RequestLdpbSlam(Vector3 point) => LdpbSlamRpc(point);
+
+        [Rpc(SendTo.Server)]
+        void LdpbGlintRpc() => SpellServer.LdpbGlint(this);
+
+        [Rpc(SendTo.Server)]
+        void LdpbSlamRpc(Vector3 point) => SpellServer.LdpbSlam(this, point);
+
         /// <summary>Owner: pressed a running card again (Death's aura, the Grapple Hook): it ends, free.</summary>
         public void RequestCardCancel(CardId card) => CardCancelRpc((byte)card);
 
@@ -1499,7 +1553,7 @@ namespace SuddenMageEncounter
             if (LastRagdoll) Destroy(LastRagdoll);
             if (IsOwner)
             {
-                BlindOverlay.Clear(); DeathGloom.Clear();
+                BlindOverlay.Clear(); DeathGloom.Clear(); JudgmentGlare.Clear();
                 _teleportCounter++;
                 Caster.CancelAll();
                 Motor.Teleport(arenaPos, Motor.Yaw);
@@ -1527,7 +1581,7 @@ namespace SuddenMageEncounter
             if (LastRagdoll) Destroy(LastRagdoll);
             if (IsOwner)
             {
-                BlindOverlay.Clear(); DeathGloom.Clear();
+                BlindOverlay.Clear(); DeathGloom.Clear(); JudgmentGlare.Clear();
                 _teleportCounter++;
                 _barrierReported = false;
                 _outsideFor = 0f;
@@ -1560,14 +1614,16 @@ namespace SuddenMageEncounter
             st.LitUntil = st.MoonAt = st.SunUntil = st.WorldUntil = st.StasisUntil = st.ShatterUntil = st.MindUntil = 0;
             st.JusticeOn = 0;
             st.DeathMarked = false; st.BileFrom = st.BileAt = 0;
-            st.SmallUntil = st.EatenUntil = st.EphemUntil = st.SubUntil = 0;
+            st.SmallUntil = st.EatenUntil = st.EphemUntil = st.SubUntil = st.GrabUntil = st.SongUntil = 0;
+            st.PowerUntil = st.DotUntil = st.CarryUntil = st.WindAt = 0; st.WindOn = false; st.FinalMax = 0f; // (Final Form ends with the body)
             Status.Value = st;
-            if (!InPractice) ServerGrantGold(Rewards.Death); // dying in a round still pays a little
+            // (losing pays at the end of the round: Rewards.RoundLoss)
             if (attackerClientId == OwnerClientId || attackerClientId == NoAttacker || InPractice) return;
             var killer = ServerFind(attackerClientId);
             if (killer != null && !Teammates(killer, this)) // (nothing for killing a teammate)
             {
                 killer.Kills.Value++;
+                if (SpellServer.BladeKill(this, killer)) killer.ServerBladeKill();
                 killer.ServerRefillShield(false);
                 killer.ServerGrantGold(Rewards.Kill);
             }
@@ -1705,7 +1761,7 @@ namespace SuddenMageEncounter
         {
             if (ColorIndex.Value == 255 || model == null) return;
             _mpb ??= new MaterialPropertyBlock();
-            Color c = IsSpawned && IsUndead ? SpellPlans.UndeadSkin : PlayerColor; // the Undead: sickly green all over
+            Color c = IsSpawned && IsUndead ? SpellPlans.UndeadSkin : IsFinal ? SpellPlans.FinalSkin : PlayerColor; // the Undead: sickly green all over; Final Form: dark
             foreach (var r in model.GetComponentsInChildren<Renderer>(true))
             {
                 if (r.name == FaceDecal.ObjectName || CosmeticLook.Is(r)) continue; // the face and cosmetics keep their own colours

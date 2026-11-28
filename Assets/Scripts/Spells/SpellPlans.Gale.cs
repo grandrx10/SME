@@ -24,11 +24,10 @@ namespace SuddenMageEncounter
         public static float ShotCharge(float held) => Mathf.Clamp01(held / ShotChargeTime);
 
         // ---------------------------------------------------------------- Ephemerate
-        public const float EphemTime = 0.75f;                // gone this long...
-        public const float EphemSpeed = 45f;                 // ...flying where you aim, this fast, through anything (not out of the arena)
+        public const float EphemTime = 0.5f;                 // gone this long...
+        public const int EphemThrough = 5;                   // passes through ground this many voxels thick or less; thicker, it bounces off
+        public const float EphemSpeed = 36f;                 // ...flying where you aim, this fast, through anything (not out of the arena)
         public const float EphemRest = 1f;                   // not again until this long after
-        public const float EphemStuck = 0.5f;                // back inside the ground this much (of the body): hurt and thrown out
-        public const float EphemDamage = 20f, EphemFling = 13f, EphemRagdoll = 1.2f;
         public const float EphemPuff = 1.1f;                 // the puffs of wind it vanishes and comes back in
 
         // ---------------------------------------------------------------- Cloud Step
@@ -59,7 +58,7 @@ namespace SuddenMageEncounter
         public const float MineLife = 5f;                    // not set off by then: it pops, harmlessly
         public const float MineTrigger = 2f;                 // anyone this close sets it off...
         public const float MineBlast = 2f;                   // ...the blast (drawn exactly this big)
-        public const float MineDamage = 15f, MineKnock = 12f, MineKnockUp = 6f, MineRagdoll = 1f;
+        public const float MineDamage = 12f, MineKnock = 12f, MineKnockUp = 6f, MineRagdoll = 1f;
         public const float MineCrater = 1.2f;                // ground blown out in the middle of it
         public static readonly Color MineRed = new(2.4f, 0.45f, 0.55f, 1f);
 

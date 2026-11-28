@@ -50,7 +50,8 @@ namespace SuddenMageEncounter
                     var m = caster.Mana.Value;
                     if (m.Fast(now)) return false;
                     m = m.With(now, m.At(now));
-                    m.FastUntil = now + SpellPlans.MagicianTime;
+                    m.FastUntil = now + SpellPlans.MagicianTime; // (or until it's cancelled)
+                    m.Near = (byte)EnemiesNear(caster);
                     caster.Mana.Value = m;
                     return true;
                 }
@@ -82,7 +83,17 @@ namespace SuddenMageEncounter
         {
             // (a ragdoll the server didn't cause: slipping on ice, a bite's own lunge)
             foreach (var pc in PlayerController.All)
-                if (pc != null && pc.IsSpawned && pc.IsRagdolled && pc.Mana.Value.Fast(now)) DispelMagician(pc);
+            {
+                if (pc == null || !pc.IsSpawned || !pc.Mana.Value.Fast(now)) continue;
+                if (pc.IsRagdolled) { DispelMagician(pc); continue; }
+                // its regeneration follows how many enemies are near
+                int near = EnemiesNear(pc);
+                var m = pc.Mana.Value;
+                if (near == m.Near) continue;
+                m = m.With(now, m.At(now));
+                m.Near = (byte)near;
+                pc.Mana.Value = m;
+            }
             for (int i = Domains.Count - 1; i >= 0; i--)
             {
                 var d = Domains[i];
@@ -187,6 +198,7 @@ namespace SuddenMageEncounter
             var source = PlayerController.ServerFind(attacker);
             if (Combatant.Allies(source, victim)) return 0f; // a necromancer and their Undead
             if (source != null && source != victim && source.Status.Value.Strong(WorldNet.Now)) dmg *= SpellPlans.StrengthDamage; // Strength
+            dmg *= PowerGuard(victim, source); // Power-Up
             if (AbsorbInBubble(victim, dmg)) return 0f; // Bubble Away: the bubble takes it
             if (Domains.Count == 0) return dmg;
             if (source == victim) return dmg;
@@ -209,7 +221,19 @@ namespace SuddenMageEncounter
                 if (d.caster == p && !d.formed) End(d);
         }
 
-        /// <summary>The Magician ends early (hurt, or ragdolled by anything at all).</summary>
+        /// <summary>The Magician: enemies (living, not on this player's side) within <see cref="SpellPlans.MagicianNear"/>.</summary>
+        static int EnemiesNear(PlayerController p)
+        {
+            int n = 0;
+            foreach (var o in Combatant.Registry)
+            {
+                if (o == null || o == p || !o.IsAlive || Combatant.Allies(p, o) || Combatant.Teammates(p, o)) continue;
+                if ((o.transform.position - p.transform.position).sqrMagnitude <= SpellPlans.MagicianNear * SpellPlans.MagicianNear) n++;
+            }
+            return Mathf.Min(n, 255);
+        }
+
+        /// <summary>The Magician ends (hurt, ragdolled by anything at all, or hurting someone).</summary>
         public static void DispelMagician(PlayerController p)
         {
             if (p == null || !p.IsSpawned) return;

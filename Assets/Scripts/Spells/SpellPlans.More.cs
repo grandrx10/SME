@@ -176,9 +176,27 @@ namespace SuddenMageEncounter
 
         // ---------------------------------------------------------------- The Hanged Man
         public const float HangedDrop = 0f;                  // the noose is there at once...
-        public const float HangedYank = 0.2f;                // ...then yanks you up by the neck this long...
+        public const float HangedYank = 0.5f;                // ...then hauls you up by the neck this long (fast at first, easing off to nothing at the top)...
         public const float HangedLift = 10f;                 // ...this far, and lets go
-        public const float HangedRise = HangedLift / HangedYank; // (m/s while it's yanking)
+        public static float HangedRise => HangedSpeed(HangedRamp * HangedYank); // (its fastest, m/s)
+        const float HangedRamp = 0.15f;                      // (up to speed over this share of it, so it doesn't jerk)
+        static float _hangNorm = -1f;
+
+        /// <summary>How fast the noose hauls you up <paramref name="t"/> s into it: quickly up to speed, then easing off to a stop at the top, covering <see cref="HangedLift"/> in all.</summary>
+        public static float HangedSpeed(float t)
+        {
+            if (_hangNorm < 0f)
+            {
+                // (the shape's area, worked out once, so the whole haul is exactly HangedLift)
+                float sum = 0f;
+                const int N = 400;
+                for (int i = 0; i < N; i++) sum += HangShape((i + 0.5f) / N) / N;
+                _hangNorm = HangedLift / (HangedYank * sum);
+            }
+            return _hangNorm * HangShape(Mathf.Clamp01(t / HangedYank));
+        }
+
+        static float HangShape(float u) => Mathf.Min(1f, u / HangedRamp) * (1f - u) * (1f - u);
         public const float HangedRopeUp = 40f;               // the rope reaches this far up (what's in its way breaks)
         public static readonly Color Rope = new(0.42f, 0.3f, 0.17f, 1f);
 

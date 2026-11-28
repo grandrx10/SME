@@ -204,11 +204,11 @@ namespace SuddenMageEncounter
 
         public static DomainView Create(WorldNet.DomainFx fx)
         {
-            var go = new GameObject(fx.kind == 0 ? "EmpressDomain" : "EmperorAura") { layer = Layers.Fx };
+            var go = new GameObject(fx.kind == 0 ? "EmpressDomain" : fx.kind == 1 ? "EmperorAura" : "TrueBladeRing") { layer = Layers.Fx };
             go.transform.position = fx.center;
             var v = go.AddComponent<DomainView>();
             v._fx = fx;
-            v._colour = fx.kind == 0 ? TarotVfx.Mahogany : TarotVfx.Gold;
+            v._colour = fx.kind == 0 ? TarotVfx.Mahogany : fx.kind == 1 ? TarotVfx.Gold : BladeVfx.White; // (True Blade's: white)
             var c = new GameObject("Circle") { layer = Layers.Fx };
             c.transform.SetParent(go.transform, false);
             c.transform.localPosition = Vector3.up * 0.07f;
@@ -290,14 +290,14 @@ namespace SuddenMageEncounter
                 if (_fx.ended >= 0 && _fx.ended < _fx.start) FinishStartup(true);
                 else if (t >= 0f) FinishStartup(false);
             }
-            if (_fx.kind == 1)
+            if (_fx.kind != 0) // (the Emperor's aura and True Blade's ring go with their caster)
             {
                 var c = WorldNet.FindCombatant(_fx.caster);
                 if (c != null) transform.position = c.FeetPosition;
             }
             float scale;
             // over: it goes the moment we hear (timed here: the server's clock runs a little behind on this screen), motes and all
-            if (_fx.ended >= 0 || t >= (_fx.kind == 0 ? SpellPlans.EmpressTime : SpellPlans.EmperorTime))
+            if (_fx.ended >= 0 || t >= SpellPlans.DomainTime(_fx.kind))
             {
                 _going += Time.deltaTime / GoTime;
                 if (_going >= 1f || t < 0f) { Destroy(gameObject); return; }
@@ -357,15 +357,17 @@ namespace SuddenMageEncounter
             float dt = Time.deltaTime;
 
             // The Magician: a few soft see-through bubbles drifting up round the body
+            // (gaining from enemies near: more of them, bigger, and solid, outlined, so it's plain to see)
             if (alive && _pc is PlayerController player && player.Mana.Value.Fast(WorldNet.Now))
             {
-                _owed += 6f * dt;
+                bool gaining = player.Mana.Value.Near > 0;
+                _owed += (gaining ? 10f : 6f) * dt;
                 while (_owed >= 1f)
                 {
                     _owed -= 1f;
                     Vector2 r = Random.insideUnitCircle.normalized * Random.Range(0.3f, 0.5f);
-                    var t = MakeBubble();
-                    var b = new Bubble { t = t, offset = new Vector3(r.x, Random.Range(-0.8f, 0.1f), r.y), life = Random.Range(0.8f, 1.3f), size = Random.Range(0.07f, 0.13f) };
+                    var t = gaining ? MakeSolidBubble() : MakeBubble();
+                    var b = new Bubble { t = t, offset = new Vector3(r.x, Random.Range(-0.8f, 0.1f), r.y), life = Random.Range(0.8f, 1.3f), size = Random.Range(0.07f, 0.13f) * (gaining ? 1.3f : 1f) };
                     t.position = body + b.offset;
                     _bubbles.Add(b);
                 }
@@ -478,6 +480,14 @@ namespace SuddenMageEncounter
         static Material _bubbleMat;
 
         /// <summary>A see-through toon bubble (its own ink edge; no solid hull, which would hide the see-through).</summary>
+        /// <summary>A Magician bubble while it's gaining: solid bright bubble blue with its ink outline.</summary>
+        static Transform MakeSolidBubble()
+        {
+            var go = new GameObject("Bubble") { layer = Layers.Fx };
+            Glow.Piece(go.transform, Glow.SphereMesh, new Color(TarotVfx.Bubble.r * 1.4f, TarotVfx.Bubble.g * 1.4f, TarotVfx.Bubble.b * 1.4f, 1f), "Ball");
+            return go.transform;
+        }
+
         static Transform MakeBubble()
         {
             if (_bubbleMat == null)

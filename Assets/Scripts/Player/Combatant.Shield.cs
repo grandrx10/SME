@@ -78,6 +78,12 @@ namespace SuddenMageEncounter
             return left;
         }
 
+        /// <summary>Server: the shield is broken outright (L.D.P.B. blocked: it takes all of it).</summary>
+        public void ServerBreakShield()
+        {
+            if (IsServer && IsSpawned) SetShield(0f, WorldNet.Now);
+        }
+
         void SetShield(float hp, double now)
         {
             var s = Shield.Value;

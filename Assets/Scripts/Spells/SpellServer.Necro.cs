@@ -14,7 +14,7 @@ namespace SuddenMageEncounter
     ///  - Summon Horde: two small mindless Undead (15 health) climb out of the ground either side of the caster (no more than
     ///    six at once: with six up, it can't be cast), shamble
     ///    at the nearest enemy and bite every 3 s.
-    ///  - Undying (passive): killed by anything but a fall or lava, its owner gets up 1 s later as one of the Undead, on
+    ///  - Undying (passive): killed by anything (map hazards too), its owner gets up 1 s later (unless the only place is deadly: lava, off the map) as one of the Undead, on
     ///    their own side. They still count as standing meanwhile. The Undead don't have it.
     ///  - Skinwalker: down on one knee by a corpse within 2 m for 2 s (grey symbols from both; knocked down meanwhile: nothing). Then
     ///    the caster wears its skin (colour, face, name) and has its moves, Skinwalker itself staying in its slot; full health,
@@ -32,11 +32,15 @@ namespace SuddenMageEncounter
         static readonly List<BiteState> BitesS = new();
         static readonly List<InfectState> InfectsS = new();
         static readonly List<UndyingState> UndyingsS = new();
+        /// <summary>Where each Undying holder last stood somewhere safe (lava, a kill barrier or a fall off the map: they get up there).</summary>
+        static readonly Dictionary<PlayerController, Vector3> UndyingSafe = new();
+        static double _nextSafeCheck;
         static readonly List<SkinCast> SkinsS = new();
 
         static void ResetNecro()
         {
             UndyingsS.Clear();
+            UndyingSafe.Clear();
             SkinsS.Clear();
             RevivesS.Clear();
             BitesS.Clear();
@@ -192,9 +196,11 @@ namespace SuddenMageEncounter
                 bool wasUndead = victim.IsUndead;
                 DamageFrom = me.FeetPosition; // (a zombie's: from where it is, not where its master is)
                 Hit(victim, credit, SpellPlans.BiteDamage, victim.transform.position + Vector3.up * 0.4f, push * 3f, 0f, from: head - push * 0.5f, striker: me);
+                bool final = me.IsSpawned && me.Status.Value.Final; // Final Form's bite: heals, and nobody turns
+                if (final && me.IsAlive) me.Health.Value = Mathf.Min(me.MaxHealth, me.Health.Value + SpellPlans.FinalBiteHeal);
                 DamageFrom = null;
                 WorldNet.ServerNecroFx(3, me.NetworkObjectId, victim.NetworkObjectId, victim.transform.position + Vector3.up * 0.5f, now);
-                if (!victim.IsAlive && victim.IsSpawned && !wasUndead && !UndyingPending(victim)) // (Undying: they get up on their own side instead; an Undead just dies)
+                if (!final && !victim.IsAlive && victim.IsSpawned && !wasUndead && !UndyingPending(victim)) // (Undying: they get up on their own side instead; an Undead just dies)
                 {
                     // bitten to death: it turns green and gets up on the biter's side
                     var st = victim.Status.Value;
@@ -231,8 +237,9 @@ namespace SuddenMageEncounter
             JusticeDone(victim, attacker);
             ForgetDeath(victim);
             ForgetStars(victim);
-            // Undying: up again in a moment (not out of a fall or lava; the Undead don't have it)
-            if (cause != DeathCause.Spell || victim is not PlayerController pc || pc.IsUndead || Cards.CountOf(pc.Hand, CardId.Undying) == 0) return;
+            // Undying: up again in a moment, whatever killed them (spells, falls, map hazards; not where standing would kill
+            // at once, see TickUndyings; the Undead don't have it)
+            if (victim is not PlayerController pc || pc.IsUndead || Cards.CountOf(pc.Hand, CardId.Undying) == 0) return;
             double now = WorldNet.Now;
             UndyingsS.RemoveAll(u => u.who == pc);
             UndyingsS.Add(new UndyingState { who = pc, at = now + SpellPlans.UndyingTime });
@@ -252,6 +259,16 @@ namespace SuddenMageEncounter
 
         static void TickUndyings(double now)
         {
+            if (now >= _nextSafeCheck)
+            {
+                _nextSafeCheck = now + 0.25;
+                foreach (var p in PlayerController.All)
+                {
+                    if (p == null || !p.IsSpawned || !p.IsAlive || p.IsUndead || Cards.CountOf(p.Hand, CardId.Undying) == 0) continue;
+                    Vector3 f = p.FeetPosition;
+                    if ((FeetUnder(f) - f).magnitude < 0.6f && !Deadly(f)) UndyingSafe[p] = f; // (standing on something)
+                }
+            }
             for (int i = UndyingsS.Count - 1; i >= 0; i--)
             {
                 var u = UndyingsS[i];
@@ -268,6 +285,7 @@ namespace SuddenMageEncounter
                 // where the body lies, or (it went over an edge, or into lava) where it was killed
                 Vector3 feet = FeetUnder(CorpsePoint(me));
                 if (Deadly(feet)) feet = FeetUnder(me.transform.position);
+                if (Deadly(feet) && UndyingSafe.TryGetValue(me, out var safe)) feet = safe; // (killed by the map: where they last stood safe)
                 if (Deadly(feet)) continue;
                 me.ServerReviveUndead(feet, me.ViewYaw, me.NetworkObjectId);
             }
@@ -387,28 +405,27 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>
-        /// The two spots either side of the caster: ground deep enough for a zombie to climb out of (so none of it ever
-        /// shows below a thin floor). Tried a little closer in when the first spot won't do. False without two.
+        /// Two spots round the caster to climb out of: either side first (a little closer in or further out when that won't
+        /// do), else in front or behind. Any floor will do, however thin (Highscraper), with a little room above it. False without two.
         /// </summary>
         public static bool PlanHorde(VoxelWorld w, Vector3 feet, float yaw, List<Vector3> spots)
         {
             spots.Clear();
             if (w == null) return false;
-            Vector3 right = Quaternion.Euler(0f, yaw, 0f) * Vector3.right;
-            int depth = Mathf.CeilToInt(1.95f * SpellPlans.HordeScale / VoxelWorld.Size) + 1;
-            foreach (float side in new[] { 1f, -1f })
+            Quaternion face = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 right = face * Vector3.right, fwd = face * Vector3.forward;
+            float[] reaches = { SpellPlans.HordeSide, SpellPlans.HordeSide * 0.65f, SpellPlans.HordeSide * 1.35f };
+            foreach (Vector3 dir in new[] { right, -right, fwd, -fwd })
             {
-                foreach (float reach in new[] { SpellPlans.HordeSide, SpellPlans.HordeSide * 0.65f, SpellPlans.HordeSide * 1.35f })
+                if (spots.Count == 2) break;
+                foreach (float reach in reaches)
                 {
-                    Vector3 p = feet + right * (side * reach);
+                    Vector3 p = feet + dir * reach;
                     var c = w.CellOf(p + Vector3.down * 0.1f);
-                    int top = w.TopSolid(c.x, c.z, c.y - 4, c.y + 3);
+                    int top = w.TopSolid(c.x, c.z, c.y - 6, c.y + 3);
                     if (top == int.MinValue) continue;
-                    bool deep = true;
-                    for (int y = top - depth; y <= top && deep; y++) deep = w.IsSolid(c.x, y, c.z);
-                    if (!deep) continue;
-                    // and room to stand up on it
-                    if (w.IsSolid(c.x, top + 1, c.z) || w.IsSolid(c.x, top + 4, c.z)) continue;
+                    // room to stand up on it
+                    if (w.IsSolid(c.x, top + 1, c.z) || w.IsSolid(c.x, top + 2, c.z)) continue;
                     spots.Add(new Vector3(p.x, w.Origin.y + (top + 1) * VoxelWorld.Size, p.z));
                     break;
                 }

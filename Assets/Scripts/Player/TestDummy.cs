@@ -21,14 +21,17 @@ namespace SuddenMageEncounter
         readonly NetworkVariable<Vector3> _netVel = new();
         readonly NetworkVariable<bool> _netRagdoll = new();
         readonly NetworkVariable<bool> _netLunge = new();
+        // (the server's own: clients can't tell standing on the ground from moving fast, nor which way it's turned)
+        readonly NetworkVariable<bool> _netGrounded = new(true);
+        readonly NetworkVariable<float> _netYaw = new();
         public override bool LungingView => _netLunge.Value && _netRagdoll.Value;
 
         public override Vector3 ViewVelocity => _netVel.Value;
         public override float ViewYaw => transform.eulerAngles.y;
         public override float ViewPitch => 0f;
         public override byte ViewFlags => (byte)((_grounded ? NetState.Grounded : 0) | (_netRagdoll.Value ? NetState.Ragdoll : 0));
-        public override string FeedName => IsUndead ? "Undead" : _kind.Value switch { DummyKind.Defense => "Defense Dummy", DummyKind.Attack => "Attack Dummy", _ => "Test Dummy" };
-        public override float MaxHealth => !IsUndead ? maxHealth : Status.Value.Horde ? SpellPlans.HordeHealth : SpellPlans.UndeadHealth;
+        public override string FeedName => IsUndead ? "Undead" : _kind.Value switch { DummyKind.Defense => "Defense Dummy", DummyKind.Attack => "Attack Dummy", DummyKind.Ares => "Ares", _ => "Test Dummy" };
+        public override float MaxHealth => IsAres ? SpellPlans.AresHealth : !IsUndead ? maxHealth : Status.Value.Horde ? SpellPlans.HordeHealth : SpellPlans.UndeadHealth;
         public override bool InPracticeChamber => PracticeSlot != 0;
         /// <summary>One of the Undead: its master's team.</summary>
         public override byte MatchTeam
@@ -55,6 +58,9 @@ namespace SuddenMageEncounter
         protected override void Awake()
         {
             base.Awake();
+            // (Ares swings the hammer and the sword: drawn from his pose, as a player's are)
+            if (GetComponent<SwordView>() == null) gameObject.AddComponent<SwordView>();
+            if (GetComponent<HammerView>() == null) gameObject.AddComponent<HammerView>();
             _homePos = transform.position;
             _homeRot = transform.rotation;
         }
@@ -62,15 +68,21 @@ namespace SuddenMageEncounter
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
-            if (IsServer) _netPos.Value = transform.position;
-            else transform.position = _netPos.Value;
+            if (IsServer) { _netPos.Value = transform.position; _netYaw.Value = transform.eulerAngles.y; }
+            else { transform.position = _netPos.Value; transform.rotation = Quaternion.Euler(0f, _netYaw.Value, 0f); }
             SetVisible(!Dead.Value);
         }
 
         void Update()
         {
             if (!IsSpawned) return;
-            if (IsServer) Simulate(Mathf.Min(Time.deltaTime, 0.05f));
+            if (IsServer)
+            {
+                Simulate(Mathf.Min(Time.deltaTime, 0.05f));
+                if (_netGrounded.Value != _grounded) _netGrounded.Value = _grounded;
+                float yaw = transform.eulerAngles.y;
+                if (Mathf.Abs(Mathf.DeltaAngle(_netYaw.Value, yaw)) > 0.5f) _netYaw.Value = yaw;
+            }
             else
             {
                 Vector3 target = _netPos.Value;
@@ -80,7 +92,10 @@ namespace SuddenMageEncounter
                 transform.position = driver != null || (transform.position - target).sqrMagnitude > 9f
                     ? target
                     : Vector3.Lerp(transform.position, target, 1f - Mathf.Exp(-20f * Time.deltaTime));
-                _grounded = !_netRagdoll.Value && _netVel.Value.sqrMagnitude < 0.5f;
+                _grounded = !_netRagdoll.Value && _netGrounded.Value;
+                // turned as the server has it (walking at someone, puppeted, out of a portal), smoothly
+                var want = Quaternion.Euler(0f, _netYaw.Value, 0f);
+                transform.rotation = driver != null ? want : Quaternion.Slerp(transform.rotation, want, 1f - Mathf.Exp(-15f * Time.deltaTime));
             }
             UpdateLiveRagdoll(_netRagdoll.Value);
             UpdateUndeadLook();
@@ -107,11 +122,12 @@ namespace SuddenMageEncounter
             }
             _diedAt = -1f;
             if (_dieAt >= 0f && Time.time >= _dieAt) { _dieAt = -1f; ServerKillByHazard(DeathCause.Spell, transform.position); return; }
-            if (_combo.Tick(IsAlive, _ragdoll && !_lunging && !HeldStill)) ServerComboBreak(); // (a bite's own lunge doesn't count)
+            if (_combo.Tick(IsAlive, _ragdoll && !_lunging && !HeldStill && !Grabbed && !Carried)) ServerComboBreak(); // (a bite's own lunge, or being held up by the head, doesn't count)
             // only once there's an arena to stand on (practice chamber dummies run even with no match going)
             if (!IsAlive || Arena.Current == null || (!MatchManager.Running && !InPracticeChamber)) return;
             if (MatchManager.BuildingArena && !InPracticeChamber) return; // the arena isn't up yet: wait to be reset into it
-            if (Rising(dt) || TakenAway() || Frozen() || EatenNow()) return;
+            if (Rising(dt) || TakenAway() || Frozen() || EatenNow() || GrabbedNow() || CarriedNow()) return;
+            if (IsAres && AresMoving(dt)) return; // (Ares in the middle of one of his moves: TestDummy.Ares.cs)
             Vector3 pos = transform.position;
             int mask = Layers.EnvironmentMask;
             var master = SpellServer.MindMaster(this);
@@ -119,6 +135,7 @@ namespace SuddenMageEncounter
             if (Grasped && !_ragdoll && !_carried) _vel = new Vector3(0f, Mathf.Min(0f, _vel.y), 0f); // held by the legs
             else if (master != null && !_ragdoll && !_carried && PinnedTo == null) Puppet(master);
             else if (IsUndead && !_ragdoll && !_carried && PinnedTo == null) Think(pos);
+            else if (IsAres && !_ragdoll && !_carried && PinnedTo == null) AresThink(pos);
 
             // trapped by the Empress and thrown out of her domain: the chains haul it back in (as for players)
             if (SpellServer.TrapCenter(this, out var trapCenter) &&
@@ -203,7 +220,7 @@ namespace SuddenMageEncounter
                 if (_vel.y <= 0f && Physics.Raycast(pos, Vector3.down, out var ground, HipHeight + down, mask, QueryTriggerInteraction.Ignore))
                 {
                     pos.y = ground.point.y + HipHeight;
-                    if (IsUndead || master != null) { _vel.y = 0f; Walk(ref pos, dt); } // a zombie shambling along (or Mind Hexed)
+                    if (IsUndead || master != null || IsAres) { _vel.y = 0f; Walk(ref pos, dt); } // a zombie shambling along (or Mind Hexed, or Ares)
                     else _vel = Vector3.zero;
                     _grounded = true;
                 }
@@ -211,6 +228,7 @@ namespace SuddenMageEncounter
                 {
                     _grounded = false;
                     _vel.y -= Gravity * dt;
+                    if (IsAres) AresBreakFlying(pos); // (a hop up: through whatever's breakable in the way)
                     Fly(ref pos, dt);
                 }
             }
@@ -245,7 +263,7 @@ namespace SuddenMageEncounter
             if (_netLunge.Value != Lunging) _netLunge.Value = Lunging;
 
             // (out of bounds: in pieces after as long as a player gets)
-            _outsideFor = !WorldNet.InsideWorld(pos) && ArenaLimits.Outside(pos) ? _outsideFor + dt : 0f;
+            _outsideFor = !WorldNet.InsideWorld(pos) && !Status.Value.Eaten(WorldNet.Now) && ArenaLimits.Outside(pos) ? _outsideFor + dt : 0f;
             bool tooLong = _outsideFor >= PlayerController.OutsideTime;
             // (feet + 0.2 as for players, so lava kills a dummy the moment it touches the surface)
             if (!WorldNet.InsideWorld(pos) && (pos.y < Practice.KillYAt(pos) && !skyOver || tooLong || KillVolume.AnyContains(pos) || KillVolume.AnyContains(pos + Vector3.down * (HipHeight - 0.2f))))
@@ -340,6 +358,52 @@ namespace SuddenMageEncounter
         double _takenAt;
 
         /// <summary>Server: inside a fly trap: wherever its mouth is, still.</summary>
+        /// <summary>Server: held up by the head (True Blade 5): wherever the holder's hand is.</summary>
+        bool GrabbedNow()
+        {
+            var st = Status.Value;
+            if (WorldNet.Now >= st.GrabUntil) return false;
+            // limp, hanging by the head from the hand (LiveRagdoll holds the head there)
+            {
+                _ragdoll = true;
+                _ragdollUntil = Mathf.Max(_ragdollUntil, Time.time + 0.3f);
+                _standUpAt = -1f;
+            }
+            if (_netRagdoll.Value != _ragdoll) _netRagdoll.Value = _ragdoll;
+            var by = WorldNet.FindCombatant(st.GrabBy);
+            if (by != null)
+            {
+                Vector3 p = SpellPlans.TrueGrabPoint(by);
+                transform.position = p;
+                if (_netPos.Value != p) _netPos.Value = p;
+            }
+            _vel = Vector3.zero;
+            if (_netVel.Value != Vector3.zero) _netVel.Value = Vector3.zero;
+            return true;
+        }
+
+        /// <summary>Server: over someone's shoulders (L.D.P.B.): limp, wherever their shoulders are.</summary>
+        bool CarriedNow()
+        {
+            var st = Status.Value;
+            if (!st.Carried(WorldNet.Now)) return false;
+            _ragdoll = true; // (limp across the shoulders; not counted towards a combo break)
+            _ragdollUntil = Mathf.Max(_ragdollUntil, Time.time + 0.3f);
+            _standUpAt = -1f;
+            _carried = false;
+            if (!_netRagdoll.Value) _netRagdoll.Value = true;
+            var by = WorldNet.FindCombatant(st.CarryBy);
+            if (by != null)
+            {
+                Vector3 p = SpellPlans.CarryPoint(by);
+                transform.position = p;
+                if (_netPos.Value != p) _netPos.Value = p;
+            }
+            _vel = Vector3.zero;
+            if (_netVel.Value != Vector3.zero) _netVel.Value = Vector3.zero;
+            return true;
+        }
+
         bool EatenNow()
         {
             var st = Status.Value;
@@ -710,6 +774,7 @@ namespace SuddenMageEncounter
             Vector3 knee = pos + Vector3.down * (HipHeight * 0.55f);
             if (Physics.SphereCast(knee, BallRadius * 0.8f, dir, out _, step + BallRadius, mask, QueryTriggerInteraction.Ignore))
             {
+                if (IsAres && AresBreakAhead(pos, dir)) return; // Ares: the wall is smashed out of his way (what can't break, he hops)
                 bool high = Physics.SphereCast(pos + Vector3.up * 0.2f, BallRadius * 0.8f, dir, out _, step + BallRadius, mask, QueryTriggerInteraction.Ignore);
                 if (!high) pos.y += 0.3f; // a step: up onto it
                 else if (Time.time >= _nextJump)
@@ -739,16 +804,18 @@ namespace SuddenMageEncounter
         {
             float s = Scale;
             if (transform.localScale.x != s) transform.localScale = Vector3.one * s;
-            bool undead = IsUndead;
+            bool ares = IsAres;
+            bool undead = IsUndead || ares; // (Ares: war red)
             if (undead == _lookUndead) return;
             _lookUndead = undead;
             _mpb ??= new MaterialPropertyBlock();
+            Color skin = ares ? SpellPlans.AresSkin : SpellPlans.UndeadSkin;
             foreach (var r in model.GetComponentsInChildren<Renderer>(true))
             {
                 if (!undead) { r.SetPropertyBlock(null); continue; }
                 r.GetPropertyBlock(_mpb);
-                _mpb.SetColor("_BaseColor", SpellPlans.UndeadSkin);
-                _mpb.SetColor("_Color", SpellPlans.UndeadSkin);
+                _mpb.SetColor("_BaseColor", skin);
+                _mpb.SetColor("_Color", skin);
                 r.SetPropertyBlock(_mpb);
             }
         }

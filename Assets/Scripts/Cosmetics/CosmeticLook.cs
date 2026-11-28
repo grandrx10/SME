@@ -53,6 +53,14 @@ namespace SuddenMageEncounter
             w.rot = b != null ? b.rotation : Quaternion.identity;
         }
 
+        /// <summary>A pair's other half (null: this one's all one piece).</summary>
+        public static CosmeticPair PairOf(CosmeticId id)
+        {
+            var p = Prefab(id);
+            var t = p != null ? p.transform.Find(CosmeticPair.ChildName) : null;
+            return t != null ? t.GetComponent<CosmeticPair>() : null;
+        }
+
         /// <summary>This one's own scale before the size it rolled.</summary>
         public static float BaseScale(CosmeticId id)
         {
@@ -84,20 +92,23 @@ namespace SuddenMageEncounter
             go.name = ObjectName;
             Place(go.transform, Vector3.zero, Quaternion.identity, 1f);
             foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true)) Object.Destroy(mb);
-            var r = go.GetComponent<MeshRenderer>();
-            var mats = r.sharedMaterials;
-            for (int i = 0; i < mats.Length; i++) mats[i] = Tinted(mats[i], colour);
-            r.sharedMaterials = mats;
-            if (hull)
+            // every drawn part (a pair's other half too) takes the rolled colour, and gets a hull
+            foreach (var r in go.GetComponentsInChildren<MeshRenderer>(true))
             {
+                var mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++) mats[i] = Tinted(mats[i], colour);
+                r.sharedMaterials = mats;
+                if (!hull || !r.TryGetComponent<MeshFilter>(out var mf)) continue;
                 var h = new GameObject(HullName);
-                h.transform.SetParent(go.transform, false);
-                h.AddComponent<MeshFilter>().sharedMesh = Hull(go.GetComponent<MeshFilter>().sharedMesh);
+                h.transform.SetParent(r.transform, false);
+                h.AddComponent<MeshFilter>().sharedMesh = Hull(mf.sharedMesh);
                 var hr = h.AddComponent<MeshRenderer>();
                 hr.sharedMaterials = System.Array.Empty<Material>();
                 hr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 hr.receiveShadows = false;
             }
+            var pair = go.transform.Find(CosmeticPair.ChildName);
+            if (pair != null) pair.name = ObjectName; // (a drawn part like the first: body tints and outlines treat it the same)
             Layers.SetLayerRecursive(go, parent.gameObject.layer);
             return go;
         }
@@ -111,8 +122,18 @@ namespace SuddenMageEncounter
                 if (!bones.TryGetValue(Bones[p.bone], out var bone) || bone == null) continue;
                 var go = Make(p.id, p.colour, bone, hulls);
                 if (go == null) continue;
-                Place(go.transform, p.pos, p.rot, BaseScale(p.id) * Cosmetics.Scale(p.size));
+                float scale = BaseScale(p.id) * Cosmetics.Scale(p.size);
+                Place(go.transform, p.pos, p.rot, scale);
                 made.Add(go);
+                // a pair: its other half hangs off its own bone (each shoe on its own foot)
+                var spec = PairOf(p.id);
+                var half = spec != null ? go.transform.Find(ObjectName) : null;
+                if (half != null && bones.TryGetValue(spec.bone, out var other) && other != null)
+                {
+                    half.SetParent(other, false);
+                    Place(half, spec.position, spec.rotation, scale);
+                    made.Add(half.gameObject);
+                }
             }
             return made;
         }

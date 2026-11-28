@@ -7,7 +7,7 @@ namespace SuddenMageEncounter
     /// Server rules for Rock Swarm and Ice Spike.
     ///  - Rock Swarm: hands up for 0.3 s while four balls of rock are torn out of the ground round the caster; then
     ///    they circle the caster (counter-clockwise, 3 m out) until they all break, a new swarm is cast, or 6 s are up. An enemy
-    ///    projectile (thrown rock, fireball, missile) coming within 3 m sends the nearest rock flying into it: both
+    ///    projectile (thrown rock, fireball, missile, star) coming within 3 m sends the nearest rock flying into it: both
     ///    break, the rock into tiny voxels. An enemy touching a rock takes 10, thrown and ragdolled, and the rock breaks. A rock knocking
     ///    against the ground bounces off it and chips the surface (it never breaks on ground); two enemies' rocks
     ///    meeting both break. The caster's own projectiles pass through: the rocks duck out of their way.
@@ -22,7 +22,7 @@ namespace SuddenMageEncounter
         // ================================================================== Rock Swarm
 
         /// <summary>A projectile a rock can fly at (or duck out of the way of).</summary>
-        enum ShotKind : byte { Rock, Fireball, Missile }
+        enum ShotKind : byte { Rock, Fireball, Missile, Star, Coconut }
         struct Shot { public ShotKind kind; public int id, sub; public ulong owner; public float radius; }
         class Catch { public int k; public double at; public Vector3 point; public Shot shot; }
 
@@ -303,6 +303,8 @@ namespace SuddenMageEncounter
                     if (mfx.m[m].alive)
                         Shots.Add(new Shot { kind = ShotKind.Missile, id = v.id, sub = m, owner = mfx.m[m].owner, radius = SpellPlans.MissileRadius });
             }
+            GatherStarShots(net, Shots);
+            GatherCoconutShots(Shots);
         }
 
         /// <summary>Where a projectile will be at <paramref name="t"/> (rocks and fireballs fly a set path; missiles: straight on from now).</summary>
@@ -315,6 +317,10 @@ namespace SuddenMageEncounter
                     return net.Rocks.TryGetValue(s.id, out var r) ? WorldNet.RockPosition(r, t) : Vector3.positiveInfinity;
                 case ShotKind.Fireball:
                     return net.Fireballs.TryGetValue(s.id, out var f) ? WorldNet.FireballPosition(f, t) : Vector3.positiveInfinity;
+                case ShotKind.Coconut:
+                    return CoconutAt(s.id, t, now);
+                case ShotKind.Star:
+                    return net.Stars.TryGetValue(s.id, out var sf) && s.sub < sf.stars.Length && sf.stars[s.sub].Alive ? WorldNet.StarPosition(sf, s.sub, t) : Vector3.positiveInfinity;
                 default:
                     if (!net.Missiles.TryGetValue(s.id, out var m) || s.sub >= m.m.Length) return Vector3.positiveInfinity;
                     var ms = m.m[s.sub];
@@ -342,6 +348,19 @@ namespace SuddenMageEncounter
                     var f = FireballsS.Find(x => x.id == s.id);
                     if (f == null || !f.launched || !net.Fireballs.TryGetValue(s.id, out var fx)) return false;
                     at = WorldNet.FireballPosition(fx, now);
+                    return true;
+                }
+                case ShotKind.Coconut:
+                {
+                    var c = FindCoconut(s.id);
+                    if (c == null || c.body == null || c.touched) return false;
+                    at = c.body.position;
+                    return true;
+                }
+                case ShotKind.Star:
+                {
+                    if (!net.Stars.TryGetValue(s.id, out var fx) || s.sub >= fx.stars.Length || !fx.stars[s.sub].Alive || !fx.stars[s.sub].launched) return false;
+                    at = WorldNet.StarPosition(fx, s.sub, now);
                     return true;
                 }
                 default:
@@ -373,6 +392,15 @@ namespace SuddenMageEncounter
                     if (f == null || !net.Fireballs.TryGetValue(s.id, out var fx)) return;
                     ExplodeFireball(f, fx, at, null);
                     FireballsS.Remove(f);
+                    return;
+                }
+                case ShotKind.Star:
+                    StopStar(s.id, s.sub, at);
+                    return;
+                case ShotKind.Coconut:
+                {
+                    var c = FindCoconut(s.id);
+                    if (c != null) EndCoconut(c, at, true);
                     return;
                 }
                 default:

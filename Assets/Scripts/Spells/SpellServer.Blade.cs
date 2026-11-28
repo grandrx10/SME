@@ -26,8 +26,9 @@ namespace SuddenMageEncounter
         {
             public Combatant victim; public PlayerController attacker; public float damage; public int left, total; public double next;
             public Vector3 knock, from; public float ragdoll; public float yaw;
+            public TrueCast cast; // (True Blade's: landing evolves it)
         }
-        class FlowState { public PlayerController caster; public Vector3 from, to; public double start; public float damage; public int charges; public readonly HashSet<Combatant> hit = new(); }
+        class FlowState { public Combatant caster; public Vector3 from, to; public double start; public float damage; public int charges; public readonly HashSet<Combatant> hit = new(); }
 
         static readonly List<SeveranceState> SeverancesS = new();
         static readonly List<CutState> CutsS = new();
@@ -273,10 +274,10 @@ namespace SuddenMageEncounter
                     side = Vector3.ProjectOnPlane(new Vector3(side.x, 0f, side.z), along);
                     Vector3 dir = (along + (side.sqrMagnitude > 1e-4f ? side.normalized * 0.35f : Vector3.zero)).normalized;
                     Vector3 knock = dir * SpellPlans.FlowKnockOut(f.charges) + Vector3.up * SpellPlans.FlowKnockUp(f.charges);
-                    StartFlurry(c, f.caster, f.damage, f.start + SpellPlans.FlowTime - now, knock, SpellPlans.FlowRagdoll(f.charges), f.from);
+                    StartFlurry(c, f.caster as PlayerController, f.damage, f.start + SpellPlans.FlowTime - now, knock, SpellPlans.FlowRagdoll(f.charges), f.from);
                 }
                 // projectiles crossing the path while the blade passes: cut out of the air
-                SlashProjectiles(a + Vector3.up * 1f, b + Vector3.up * 1f, SpellPlans.FlowHalfWidth, f.caster);
+                SlashProjectiles(a + Vector3.up * 1f, b + Vector3.up * 1f, SpellPlans.FlowHalfWidth, f.caster as PlayerController);
             }
         }
 
@@ -356,12 +357,12 @@ namespace SuddenMageEncounter
         // ------------------------------------------------------------------ the strikes
 
         /// <summary>Three slashes on <paramref name="victim"/>, <see cref="SpellPlans.FlurryGap"/> apart, starting in <paramref name="delay"/> s. The first one carries the knock.</summary>
-        static void StartFlurry(Combatant victim, PlayerController attacker, float damage, double delay, Vector3 knock, float ragdoll, Vector3 from, int strikes = SpellPlans.FlurryStrikes)
+        static void StartFlurry(Combatant victim, PlayerController attacker, float damage, double delay, Vector3 knock, float ragdoll, Vector3 from, int strikes = SpellPlans.FlurryStrikes, TrueCast cast = null)
         {
             Flurries.Add(new FlurryState
             {
                 victim = victim, attacker = attacker, damage = damage, left = strikes, total = strikes, next = WorldNet.Now + System.Math.Max(0.0, delay),
-                knock = knock, ragdoll = ragdoll, from = from, yaw = Random.Range(0f, 360f),
+                knock = knock, ragdoll = ragdoll, from = from, yaw = Random.Range(0f, 360f), cast = cast,
             });
         }
 
@@ -381,7 +382,11 @@ namespace SuddenMageEncounter
                 // a killing slash cuts them in two along it: the plane holds the slash line, tipped as near level as it allows
                 Vector3 cut = Vector3.ProjectOnPlane(Vector3.up, dir);
                 if (cut.sqrMagnitude < 1e-4f) cut = Vector3.Cross(dir, Vector3.right);
+                float before = f.victim.Health.Value;
+                BladeStriking = true;
                 Hit(f.victim, f.attacker, f.damage, point, first ? f.knock : Vector3.zero, first ? f.ragdoll : 0f, cut.normalized, from: f.from);
+                BladeStriking = false;
+                if (f.cast != null) TrueLanded(f.cast, f.victim, before);
                 f.left--;
                 f.next += SpellPlans.FlurryGap;
                 if (f.left <= 0) Flurries.RemoveAt(i);

@@ -8,15 +8,15 @@ namespace SuddenMageEncounter
     ///  - Compressed Shot: held (the owner's own: half speed, falling gently, the right hand out at the aim); let go, a bolt
     ///    of air goes at whatever the centre dot is on: 15 to 25 (x1.5 on the head), thrown and ragdolled harder the longer it
     ///    was held, breaking through 1 to 5 layers of ground on the way.
-    ///  - Ephemerate: gone for 0.75 s, flying where they aim, through anything (not out of the arena), untouchable. Back half
-    ///    inside the ground: 20, and thrown up out of it (the ground in the way breaks; not counted for a combo break); less
-    ///    than that: the ground they're in just breaks. Not again for 1 s.
+    ///  - Ephemerate: gone for 0.5 s, flying where they aim, through breakable ground 5 voxels thick or less (thicker,
+    ///    unbreakable, or not voxels at all: bounced off it; not out of the arena), untouchable. Back inside something: out at
+    ///    the nearest spot they fit (the owner's motor). Not again until 1 s after it ended.
     ///  - Cloud Step: the owner's own jump, three times as high (twice in the air, then land). Nothing here but the cost.
     ///  - Submerge: 0.5 s diving in (hurt or knocked meanwhile: nothing), then a pool on the ground (a ball of water in the
     ///    air): up to 2 s, untouchable, 1.5x as fast (the owner's motor), healing 5 a second. Pressed again, or out of mana: out of the ground spinning,
     ///    20 and thrown hard to anyone close. Not again for 1 s.
     ///  - Bubble Bomb: a red bubble glides 1 m forward and floats there (bumped off ground, it drifts away). Live after
-    ///    0.6 s: an enemy within 2 m sets it off: 15, thrown and ragdolled, ground blown out, anyone burning put out, fire
+    ///    0.6 s: an enemy within 2 m sets it off: 12, thrown and ragdolled, ground blown out, anyone burning put out, fire
     ///    in it quenched. Not set off in 5 s: it pops, harmlessly.
     /// </summary>
     public static partial class SpellServer
@@ -97,7 +97,7 @@ namespace SuddenMageEncounter
         static void InterruptGale(PlayerController pc, bool knocked)
         {
             foreach (var s in SubsS.ToArray())
-                if (s.caster == pc && !s.under) { SubsS.Remove(s); EndSubStatus(pc, WorldNet.Now); }
+                if (s.caster == pc && !s.under) { SubsS.Remove(s); EndSubStatus(pc, WorldNet.Now); RefreshFlow(pc); } // (mana flows again)
         }
 
         /// <summary>A practice chamber is being reset.</summary>
@@ -105,7 +105,7 @@ namespace SuddenMageEncounter
         {
             foreach (var m in MinesS.ToArray())
                 if (m.caster == pc || inside(m.lastPos)) { MinesS.Remove(m); WorldNet.ServerMineEnd(m.id, m.lastPos, false); }
-            foreach (var s in SubsS.ToArray()) if (s.caster == pc) { SubsS.Remove(s); EndSubStatus(pc, WorldNet.Now); }
+            foreach (var s in SubsS.ToArray()) if (s.caster == pc) { SubsS.Remove(s); EndSubStatus(pc, WorldNet.Now); RefreshFlow(pc); }
             EphemsS.RemoveAll(e => e.caster == pc);
         }
 
@@ -194,47 +194,7 @@ namespace SuddenMageEncounter
                 if (now < e.until + 0.15) continue;
                 EphemsS.RemoveAt(i);
                 EphemEnded[e.caster] = now;
-                ComeBack(e.caster);
             }
-        }
-
-        /// <summary>Back: inside the ground half or more: hurt and thrown up out of it; less: the ground they're in breaks.</summary>
-        static void ComeBack(PlayerController c)
-        {
-            var w = VoxelWorld.Current;
-            if (w == null) return;
-            Vector3 feet = c.FeetPosition;
-            float S = VoxelWorld.Size, radius = 0.35f, height = 1.9f;
-            int total = 0, solid = 0;
-            var lo = w.CellOf(feet + new Vector3(-radius, 0f, -radius));
-            var hi = w.CellOf(feet + new Vector3(radius, height, radius));
-            for (int x = lo.x; x <= hi.x; x++)
-            for (int y = lo.y; y <= hi.y; y++)
-            for (int z = lo.z; z <= hi.z; z++)
-            {
-                Vector3 p = w.CellCenter(new Vector3Int(x, y, z));
-                if (new Vector2(p.x - feet.x, p.z - feet.z).magnitude > radius + S * 0.5f || p.y < feet.y || p.y > feet.y + height) continue;
-                total++;
-                if (w.Get(x, y, z) != 0) solid++;
-            }
-            if (solid == 0) return;
-            if (total > 0 && solid / (float)total >= SpellPlans.EphemStuck)
-            {
-                // up through whatever's above, until there's room for the whole body
-                float top = feet.y;
-                for (float y = feet.y; y < feet.y + 40f; y += S)
-                {
-                    top = y;
-                    if (!Physics.CheckCapsule(new Vector3(feet.x, y + radius + 0.05f, feet.z), new Vector3(feet.x, y + height - radius, feet.z), radius, Layers.EnvironmentMask, QueryTriggerInteraction.Ignore)) break;
-                }
-                WorldNet.ServerRemoveBox(w.CellOf(feet + new Vector3(-0.5f, 0f, -0.5f)), w.CellOf(new Vector3(feet.x + 0.5f, top + height + 0.5f, feet.z + 0.5f)), 4f);
-                c.ServerApplyDamage(SpellPlans.EphemDamage, c.OwnerClientId, c.transform.position, Vector3.up, -1, 0f, DeathCause.Spell);
-                if (!c.IsAlive) return;
-                QuietKnock = true;
-                try { c.ServerKnock(Vector3.up * SpellPlans.EphemFling, SpellPlans.EphemRagdoll); }
-                finally { QuietKnock = false; }
-            }
-            else WorldNet.ServerRemoveBox(lo, hi, 2f);
         }
 
         // ------------------------------------------------------------------ Submerge

@@ -22,7 +22,9 @@ namespace SuddenMageEncounter
             public Vector3 lastPos;
             public Rigidbody body; public double nextMove; // thrown: the server's physics body
             public bool ate; public Combatant caught; public double caughtUntil;
-            public bool popped; public double nextSmash; // (the Pine Tree: grown big; when it may next break ground)
+            public int shots; // (the Coconut: how many have shot out)
+            public bool popped; public double droppedAt, fallUntil; // (the Pine Tree: landed; when it was let go of; gone if not landed by then)
+            public bool wilt; // (a set-down Sunflower: a projectile hit it, it's gone without its beam)
             public readonly Dictionary<Combatant, double> pricked = new();
             public readonly Dictionary<Combatant, float> owed = new();
             public readonly Dictionary<Combatant, double> refused = new();
@@ -37,6 +39,8 @@ namespace SuddenMageEncounter
             foreach (var p in PotsS) if (p.body != null) Object.Destroy(p.body.gameObject);
             PotsS.Clear();
             Spits.Clear();
+            PinesS.Clear();
+            ResetCoconuts();
         }
 
         static bool CastBotany(PlayerController caster, CardId card, double now)
@@ -66,22 +70,23 @@ namespace SuddenMageEncounter
             var net = WorldNet.Instance;
             foreach (var p in PotsS.ToArray())
                 if (p.caster == pc || net != null && net.Pots.TryGetValue(p.id, out var fx) && inside(WorldNet.PotPosition(fx, WorldNet.Now))) EndPot(p);
+            ClearPines(pc, inside);
+            ClearCoconuts(pc, inside);
         }
 
-        /// <summary>The owner pressed the Fly Trap (or Pine Tree) again: the pot is thrown (with whoever is in it).</summary>
+        /// <summary>The owner pressed the Fly Trap (or the Cactus) again: the pot is thrown (with whoever is in it).</summary>
         static void ThrowPot(PlayerController pc, byte kind)
         {
             var p = PotsS.Find(x => x.caster == pc && x.phase == WorldNet.PotHeld && x.kind == kind);
             var net = WorldNet.Instance;
             if (p == null || net == null || !net.Pots.TryGetValue(p.id, out var fx)) return;
             double now = WorldNet.Now;
+            if (kind == SpellPlans.PotCactus && now - p.start < SpellPlans.PotGrow) return;
             // thrown along the aim, on top of how the caster was already moving; a little end-over-end turn
-            bool pine = kind == SpellPlans.PotPine;
-            Vector3 vel = ViewDir(pc) * (pine ? SpellPlans.PineThrowSpeed : SpellPlans.TrapThrowSpeed) + Vector3.up * (pine ? SpellPlans.PineThrowUp : SpellPlans.TrapThrowUp) + pc.ViewVelocity;
+            Vector3 vel = ViewDir(pc) * SpellPlans.TrapThrowSpeed + Vector3.up * SpellPlans.TrapThrowUp + pc.ViewVelocity;
             Vector3 right = Quaternion.Euler(0f, pc.ViewYaw, 0f) * Vector3.right;
             StartBody(p, fx, now, vel, right * 6f + Random.insideUnitSphere * 1.5f);
-            if (pine) return; // (it still grows and pops when it was going to)
-            p.until = now + SpellPlans.TrapFlight;
+            p.until = now + (kind == SpellPlans.PotCactus ? SpellPlans.CactusGround : SpellPlans.TrapFlight);
             if (p.caught != null && p.caught.IsSpawned)
             {
                 // whoever is in it stays in it till it's over
@@ -123,7 +128,6 @@ namespace SuddenMageEncounter
             if (p.caught != null) foreach (var c in p.caught.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(box, c);
             p.body = rb;
             p.nextMove = now;
-            if (p.kind == SpellPlans.PotPine) PineBody(p, rb);
         }
 
         /// <summary>The plant's head right now (a thrown or dropped pot: where its physics body really is).</summary>
@@ -134,6 +138,8 @@ namespace SuddenMageEncounter
         {
             var net = WorldNet.Instance;
             if (net == null) return;
+            TickPines(now);
+            TickCoconuts(now);
             for (int i = PotsS.Count - 1; i >= 0; i--)
             {
                 if (i >= PotsS.Count) continue;
@@ -142,6 +148,8 @@ namespace SuddenMageEncounter
                 var me = p.caster;
                 float t = (float)(now - p.start);
                 if (p.phase == WorldNet.PotHeld && (me == null || !me.IsAlive)) { LetGoOfPot(p, now); continue; }
+                // a set-down Sunflower: its caster gone (nobody to aim it), or shot: it wilts away, no beam
+                if (p.kind == SpellPlans.PotSunflower && p.phase != WorldNet.PotHeld && (p.wilt || me == null || !me.IsAlive)) { EndPot(p); continue; }
                 if (now >= p.until)
                 {
                     if (p.phase == WorldNet.PotHeld && p.kind == SpellPlans.PotCactus) DropPot(p, fx, now, SpellPlans.CactusGround);
@@ -160,6 +168,7 @@ namespace SuddenMageEncounter
                     case SpellPlans.PotSunflower: FlowerTick(p, fx, now, dt, t); break;
                     case SpellPlans.PotCactus: CactusTick(p, fx, now); break;
                     case SpellPlans.PotPine: PineTick(p, fx, now, t); break;
+                    case SpellPlans.PotCoconut: CoconutTick(p, fx, now, t); break;
                     default: TrapTick(p, fx, now); break;
                 }
             }
@@ -174,13 +183,38 @@ namespace SuddenMageEncounter
             }
         }
 
-        /// <summary>Ragdolled or dead while holding it: a cactus or pine tree is dropped; the others are gone.</summary>
+        /// <summary>
+        /// The owner pressed the Sunflower, Coconut or Pine Tree again: the pot is set down where they stand (upright), and
+        /// carries on there on its own time: the flower beams where its caster aims, the coconuts shoot up out of it, the tree
+        /// comes up once its carry time is over.
+        /// </summary>
+        static void PlantPot(PlayerController pc, byte kind)
+        {
+            var p = PotsS.Find(x => x.caster == pc && x.phase == WorldNet.PotHeld && x.kind == kind);
+            var net = WorldNet.Instance;
+            double now = WorldNet.Now;
+            if (p == null || net == null || now - p.start < SpellPlans.PotGrow || !net.Pots.TryGetValue(p.id, out var fx)) return;
+            if (kind == SpellPlans.PotPine) DropPine(p, fx, now, false);
+            else SetDown(p, fx, now);
+        }
+
+        /// <summary>Let go of upright: it falls straight down out of the hands, standing, and stays standing (its yaw: the holder's).</summary>
+        static void SetDown(PotState p, WorldNet.PotFx fx, double now)
+        {
+            float yaw = WorldNet.PotYaw(fx);
+            StartBody(p, fx, now, Vector3.zero, Vector3.zero);
+            if (p.body == null) return;
+            p.body.rotation = Quaternion.Euler(0f, yaw, 0f);
+            p.body.constraints = RigidbodyConstraints.FreezeRotation | RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezePositionZ;
+        }
+
+        /// <summary>Ragdolled or dead while holding it: a cactus is dropped (a pine tree drops straight down); the others are gone.</summary>
         static void LetGoOfPot(PotState p, double now)
         {
             var net = WorldNet.Instance;
-            bool drops = p.kind == SpellPlans.PotCactus || p.kind == SpellPlans.PotPine;
-            if (drops && now - p.start >= SpellPlans.PotGrow && net != null && net.Pots.TryGetValue(p.id, out var fx))
-                DropPot(p, fx, now, p.kind == SpellPlans.PotPine ? (float)(p.until - now) : SpellPlans.CactusGround);
+            bool grown = now - p.start >= SpellPlans.PotGrow && net != null && net.Pots.ContainsKey(p.id);
+            if (grown && p.kind == SpellPlans.PotPine) DropPine(p, net.Pots[p.id], now, true);
+            else if (grown && p.kind == SpellPlans.PotCactus) DropPot(p, net.Pots[p.id], now, SpellPlans.CactusGround);
             else EndPot(p);
         }
 
@@ -234,8 +268,18 @@ namespace SuddenMageEncounter
         static void FlowerTick(PotState p, WorldNet.PotFx fx, double now, float dt, float t)
         {
             var me = p.caster;
-            if (p.phase != WorldNet.PotHeld || me == null || t < SpellPlans.FlowerLaserStart) return;
-            Vector3 from = WorldNet.PotHead(fx, now), dir = SpellPlans.FlowerAim(me, from);
+            if (me == null) return;
+            bool held = p.phase == WorldNet.PotHeld;
+            if (!held)
+            {
+                if (p.body == null) return;
+                // set down: it turns to face where its caster aims; any projectile hitting it, it wilts
+                Vector3 to = SpellPlans.AimPoint(me) - p.body.position;
+                if (new Vector2(to.x, to.z).sqrMagnitude > 0.01f) p.body.rotation = Quaternion.Euler(0f, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 0f);
+                if (FlowerShot(p)) { p.wilt = true; return; }
+            }
+            if (t < SpellPlans.FlowerLaserStart) return;
+            Vector3 from = held ? WorldNet.PotHead(fx, now) : HeadOf(p, fx, now), dir = SpellPlans.FlowerAim(me, from);
             float reach = SpellPlans.FlowerReach(from, dir);
             // anyone in it: 20 a second (no ragdoll)
             foreach (var o in Combatant.Registry.ToArray())
@@ -269,6 +313,41 @@ namespace SuddenMageEncounter
                 if (v != 0 && !w.IsIndestructible(v)) cells.Add(c);
             }
             if (cells.Count > 0) WorldNet.ServerFlowerErase(new List<Vector3Int>(cells));
+        }
+
+        /// <summary>A set-down Sunflower as something to hit: from its pot's base up to its face, this thick.</summary>
+        static void FlowerStem(PotState p, out Vector3 a, out Vector3 b, out float r)
+        {
+            a = p.body.position;
+            b = a + p.body.rotation * PotModel.Head(p.kind);
+            var box = PotModel.Bounds(p.kind);
+            r = Mathf.Max(0.25f, Mathf.Min(box.extents.x, box.extents.z));
+        }
+
+        /// <summary>Is someone else's projectile (rocks, fireballs, missiles, stars, coconuts) in this set-down Sunflower right now?</summary>
+        static bool FlowerShot(PotState p)
+        {
+            var net = WorldNet.Instance;
+            if (net == null || p.body == null) return false;
+            double now = WorldNet.Now;
+            GatherShots(net, now);
+            FlowerStem(p, out var a, out var b, out float r);
+            ulong mine = p.caster != null ? p.caster.NetworkObjectId : ulong.MaxValue;
+            foreach (var s in Shots)
+                if (s.owner != mine && ShotLive(s, now, out var at) && SegmentGap(at, at, a, b) <= r + s.radius) return true;
+            return false;
+        }
+
+        /// <summary>A projectile swept from <paramref name="from"/> to <paramref name="to"/> (see SweepBall): any set-down Sunflower it passes through wilts.</summary>
+        static void ShotPastFlowers(ulong owner, Vector3 from, Vector3 to, float radius)
+        {
+            foreach (var p in PotsS)
+            {
+                if (p.kind != SpellPlans.PotSunflower || p.phase == WorldNet.PotHeld || p.body == null || p.wilt) continue;
+                if (p.caster != null && p.caster.NetworkObjectId == owner) continue;
+                FlowerStem(p, out var a, out var b, out float r);
+                if (SegmentGap(from, to, a, b) <= r + radius) p.wilt = true;
+            }
         }
 
         /// <summary>The shortest distance between two segments.</summary>
@@ -384,7 +463,40 @@ namespace SuddenMageEncounter
             var net = WorldNet.Instance;
             // (out in front of the trap, not standing in its pot)
             if (c.IsAlive && net != null && net.Pots.TryGetValue(p.id, out var fx))
-                c.ServerPlace(HeadOf(p, fx, WorldNet.Now) + Quaternion.Euler(0f, WorldNet.PotYaw(fx), 0f) * Vector3.forward * 0.9f + Vector3.up * 0.3f, c.ViewYaw);
+                c.ServerPlace(SafeRelease(p, c, HeadOf(p, fx, WorldNet.Now) + Quaternion.Euler(0f, WorldNet.PotYaw(fx), 0f) * Vector3.forward * 0.9f + Vector3.up * 0.3f), c.ViewYaw);
+        }
+
+        /// <summary>
+        /// Where someone let out of a fly trap really goes (hips): its mouth may be poked through a wall, or out past the
+        /// arena's edge. Not past anything solid between them and the trap's holder (or its pot), not out of the arena if the
+        /// trap isn't, and not inside voxels: the nearest place they fit.
+        /// </summary>
+        static Vector3 SafeRelease(PotState p, Combatant o, Vector3 hips)
+        {
+            Vector3 from = p.phase == WorldNet.PotHeld && p.caster != null ? p.caster.transform.position
+                : p.body != null ? p.body.worldCenterOfMass : hips;
+            Vector3 d = hips - from;
+            float len = d.magnitude;
+            if (len > 0.01f && Physics.SphereCast(from, UnstickRadius, d / len, out var hit, len, Layers.EnvironmentMask, QueryTriggerInteraction.Ignore))
+                hips = from + d / len * Mathf.Max(0f, hit.distance - 0.05f);
+            // out of the arena where the trap (or its holder) isn't: back in along the way to it
+            bool inside = !ArenaLimits.Outside(from);
+            if (inside && ArenaLimits.Outside(hips))
+            {
+                Vector3 a = from, b = hips; // a: in, b: out
+                for (int k = 0; k < 12; k++)
+                {
+                    Vector3 m = (a + b) * 0.5f;
+                    if (ArenaLimits.Outside(m)) b = m; else a = m;
+                }
+                hips = a;
+            }
+            var w = VoxelWorld.Current;
+            float drop = o.transform.position.y - o.FeetPosition.y;
+            Vector3 feet = hips + Vector3.down * drop;
+            System.Func<Vector3, bool> ok = inside ? f => !ArenaLimits.Outside(f) : null;
+            if (w != null && NearestFit(w, feet, 1.9f * o.transform.localScale.y, 6f, ok, out var at)) feet = at;
+            return feet + Vector3.up * drop;
         }
 
         /// <summary>Let go of: out of the trap where its mouth is, then (a moment later, once their own machine knows) thrown out of it.</summary>
@@ -404,7 +516,7 @@ namespace SuddenMageEncounter
             {
                 fwd = Quaternion.Euler(0f, WorldNet.PotYaw(fx), 0f) * Vector3.forward;
                 if (p.body != null) vel = p.body.linearVelocity;
-                o.ServerPlace(HeadOf(p, fx, now) + Vector3.up * 0.2f, o.ViewYaw);
+                o.ServerPlace(SafeRelease(p, o, HeadOf(p, fx, now) + Vector3.up * 0.2f), o.ViewYaw);
             }
             Vector3 knock = vel.sqrMagnitude > 1f ? new Vector3(vel.x, Mathf.Max(vel.y, 2f), vel.z) : fwd * SpellPlans.TrapSpit + Vector3.up * SpellPlans.TrapSpitUp;
             Spits.Add(new SpitState { who = o, by = p.caster, knock = knock, at = now + 0.12 });

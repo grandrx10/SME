@@ -9,7 +9,7 @@ namespace SuddenMageEncounter
         /// <summary>Blocks whatever comes from within this many degrees of the aim (more than what's drawn covers: the user asked for it).</summary>
         public const float ShieldAngle = 80f;
         /// <summary>A spell that only throws or grabs costs the shield this much for each point of mana it cost.</summary>
-        public const float ShieldPushCost = 8f;
+        public const float ShieldPushCost = 5f;
         /// <summary>Whoever's spell was blocked from this near is thrown back and ragdolled.</summary>
         public const float RebukeRange = 5f, RebukeKnock = 12f, RebukeUp = 6f, RebukeRagdoll = 1f;
         public const float RebukeEvery = 0.5f;               // (the same two: once for all the pellets of one blast)

@@ -25812,6 +25812,7 @@ GameObject:
   - component: {fileID: 4023158331306558179}
   - component: {fileID: 8994153038743829390}
   - component: {fileID: 1590175390279491948}
+  - component: {fileID: 5741312459326714028}
   m_Layer: 0
   m_Name: Cube
   m_TagString: Untagged
@@ -25928,7 +25929,7 @@ MonoBehaviour:
   top: 57.99195
   bottom: -47.005928
   bottomWindow: 1
-  mapCentre: {x: -0.39483643, y: -7.994073, z: 0.53499985}
+  mapCentre: {x: -1.294838, y: -7.994073, z: 0.53499985}
 --- !u!114 &1590175390279491948
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -25941,6 +25942,23 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: cf247bb71b8f59e4c9248b62fe9e724e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SuddenMageEncounter.VoxelIgnore
+--- !u!114 &5741312459326714028
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8172879811490662211}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 76792950e4a59df4480232a66538239b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SuddenMageEncounter.RisingWall
+  startAfter: 30
+  riseSeconds: 120
+  customHeights: 0
+  startHeight: 30
+  stopHeight: 20
 --- !u!1 &8185659537918658721
 GameObject:
   m_ObjectHideFlags: 0

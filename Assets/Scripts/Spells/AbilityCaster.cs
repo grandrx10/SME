@@ -105,7 +105,7 @@ namespace SuddenMageEncounter
         /// <summary>Our Empress or Emperor is over: not again for a while.</summary>
         void OnDomainEnded(ulong caster, byte kind, double at)
         {
-            if (_pc == null || caster != _pc.NetworkObjectId) return;
+            if (_pc == null || caster != _pc.NetworkObjectId || kind > 1) return; // (True Blade's ring has no rest)
             CardId card = kind == 0 ? CardId.TheEmpress : CardId.TheEmperor;
             for (int s = 0; s < Loadout.Slots; s++)
                 if (CardIn(s) == card) _cooldownUntil[s] = Mathf.Max(_cooldownUntil[s], Time.time + SpellPlans.DomainRest - (float)(WorldNet.Now - at));
@@ -142,7 +142,11 @@ namespace SuddenMageEncounter
 
         public CardId CardIn(int slot) => _pc != null ? _pc.CardInSlot(slot) : Loadouts.Selected.Get(slot);
         /// <summary>Free to cast: a card rolled by The Fool (used once), or Warp Space's second portal.</summary>
-        public bool IsFree(int slot) => _pc != null && (_pc.IsFoolCard(slot) || CardIn(slot) == CardId.WarpSpace && PortalWaiting());
+        public bool IsFree(int slot) => _pc != null && (_pc.IsFoolCard(slot) || _pc.IsFinal || CardIn(slot) == CardId.WarpSpace && PortalWaiting());
+        /// <summary>How long a slot waits between casts (Final Form's cards: 3 s each).</summary>
+        public float CooldownOf(int slot) => _pc != null && _pc.IsFinal ? SpellPlans.FinalCooldown : CardIn(slot) == CardId.CloudStep ? 0f : Cards.Cooldown; // (Cloud Step: none; its two air steps are its limit)
+        /// <summary>Summon Wall's size (Final Form: twice).</summary>
+        int WallScale => _pc != null && _pc.IsFinal ? SpellPlans.FinalWallScale : 1;
         public float CooldownLeft(int slot) => CardIn(slot) == CardId.WarpSpace && PortalWaiting() ? 0f : Mathf.Max(0f, _cooldownUntil[slot] - Time.time, SwiftRestLeft(slot));
         /// <summary>Arcane Swiftness: not again until a second after the last one ended.</summary>
         /// <summary>(and Ephemerate, Submerge: not again until a second after the last one ended)</summary>
@@ -224,13 +228,19 @@ namespace SuddenMageEncounter
             _biteAt = -1f;
             _shotAt = _graspAt = _tossAt = -1f;
             _heavenAt = -1f;
+            _trueAt = -1f;
+            if (_pc != null) _pc.Motor.EndFloat();
             _justiceDoneAt = -1f; // (knocked out of the kneel: not investigated after all)
             if (Pose == SpellPose.WolfgangFire && _pc != null) _pc.Motor.FaceLock(0f); // (the pistols dropped: free to turn again)
             LoseRifle();
             _flaming = false;
             if (Pose == SpellPose.GraspKneel && _pc != null) _pc.Motor.Unroot();
             if (Pose == SpellPose.SkinKneel && _pc != null) _pc.Motor.Unroot();
-            if (Pose == SpellPose.IceCrouch && _pc != null) { _pc.Motor.Unroot(); _pc.Motor.FaceLock(0f); } // knocked out of the crouch
+            if ((Pose == SpellPose.IceCrouch || Pose == SpellPose.AresKneel || Pose == SpellPose.FinalKneel) && _pc != null) { _pc.Motor.Unroot(); _pc.Motor.FaceLock(0f); } // knocked out of the crouch
+            if (_punching && _pc != null) _pc.RequestFlurryStop();
+            _punching = false;
+            _stomping = false;
+            _ldpbPhase = 0;
             SetPose(SpellPose.None);
             _indicator?.Hide();
         }
@@ -248,7 +258,7 @@ namespace SuddenMageEncounter
             if (!able && _holding >= 0) { if (_rifleFireAt < 0f) LoseRifle(); _holding = -1; SetPose(SpellPose.None); }
             // knocked down mid-cast: the spell stops (the server cancels its side too)
             bool knocked = !_pc.IsAlive || _pc.Motor.Ragdolled || _pc.Motor.Carried || _pc.Hexed; // (or a hex took hold: the same)
-            if (knocked && (Casting || _rockId != 0 || _fireId != 0 || _hellId != 0 || _escapeAt >= 0f || _shotAt >= 0f || _graspAt >= 0f || _tossAt >= 0f || _rifleSlot >= 0 || _heavenAt >= 0f)) CancelAll();
+            if (knocked && (Casting || _rockId != 0 || _fireId != 0 || _hellId != 0 || _escapeAt >= 0f || _shotAt >= 0f || _graspAt >= 0f || _tossAt >= 0f || _rifleSlot >= 0 || _heavenAt >= 0f || _trueAt >= 0f || _pc.Motor.Floating)) CancelAll();
 
             // the corpse got up (or went) before its skin was taken: nothing left to kneel over
             if (Pose == SpellPose.SkinKneel && Casting && WorldNet.Fizzled(_pc.NetworkObjectId, PoseStart + 0.1, WorldNet.Now)) CancelAll();
@@ -316,10 +326,12 @@ namespace SuddenMageEncounter
             TickFuse();
             TickBite();
             TickFlameThrower();
+            TickHands();
             TickTowerAim();
             TickStars();
             TickGuns();
             TickHeaven();
+            TickTrue();
             // Justice: knelt the whole time, so that body's been investigated (each only once)
             if (_justiceDoneAt >= 0f && Time.time >= _justiceDoneAt) { _justiceDoneAt = -1f; if (_justiceBody != null && _pc.IsAlive) _investigated.Add(_justiceBody); }
 
@@ -352,6 +364,7 @@ namespace SuddenMageEncounter
                 SpellPose.HeadBack => SpellPlans.DeathDelay + 0.3f,
                 SpellPose.RightHandUp => SpellPlans.DevilRaise + 0.35f,
                 SpellPose.TowerPray => SpellPlans.TowerPray + 0.3f,
+                SpellPose.AresKneel => SpellPlans.AresKneel + 0.3f,
                 SpellPose.NecroCrouch => SpellPlans.ReviveTime + 0.3f,
                 SpellPose.BiteCrouch => SpellPlans.BiteCrouch + SpellPlans.BiteMaxTime, // held through the lunge (others see it fly head first)
                 SpellPose.BreathLean => SpellPlans.BreathLean + SpellPlans.IceBreathTime + 0.2f,
@@ -367,12 +380,25 @@ namespace SuddenMageEncounter
                 SpellPose.GrapplePoint => OwnHook() != null ? float.MaxValue : 0.6f, // held while the hook is out
                 SpellPose.PotHold => OwnPot() != null || t < 0.4f ? float.MaxValue : 0f, // held while the pot is
                 SpellPose.WindShot => 0.35f, SpellPose.CloudStep => 0.4f,
+                SpellPose.Jog => SpellPlans.PowerTime, SpellPose.FinalKneel => SpellPlans.FinalKneel + 0.3f,
+                SpellPose.FlurryPunch => _punching ? float.MaxValue : 0f, SpellPose.KnuckleSlam => SpellPlans.KnuckleSlamTime + 0.3f,
+                SpellPose.CrossArms or SpellPose.UncrossArms => SpellPlans.WindSwitch, SpellPose.LdpbMiss => 0.6f,
+                SpellPose.ClaspBrief => SpellPlans.MarkClasp + 0.15f,
+                SpellPose.LdpbCarry => _ldpbPhase > 0 ? float.MaxValue : 0f,
                 SpellPose.SubDive => SpellPlans.SubDive + 0.15f, SpellPose.SubEmerge => SpellPlans.SubSpin + 0.2f,
                 SpellPose.HammerSpin => _spinTime + 0.3f, // (a moment stopped, the hammer still out, before it goes)
                 SpellPose.WolfgangFire => SpellPlans.WolfDraw + SpellPlans.WolfFireTime + 0.15f,
                 SpellPose.HeavenSlash => BladeMotion.Sweep + BladeMotion.Settle + 0.25f,
                 SpellPose.ParryGuard => SpellPlans.ParryWindow,
                 SpellPose.ParryStab => 0.5f,
+                SpellPose.TruePoint => _trueLevel == 6 ? SpellPlans.TrueBarrageTime + 0.1f : _trueLevel == 9 ? 0.5f : SpellPlans.TrueWindup + 0.3f,
+                SpellPose.TrueCross => SpellPlans.TrueWindup + SpellPlans.TrueBlinkTime + 0.3f,
+                SpellPose.TrueRush => SpellPlans.TrueWindup + SpellPlans.TrueRushTime + 0.1f,
+                SpellPose.TrueGrab => SpellPlans.TrueGrabTime + 0.2f,
+                SpellPose.TrueSlam => 0.5f,
+                SpellPose.TrueFloat => SpellPlans.TrueRainEnd + 0.1f,
+                SpellPose.TrueRaise => SpellPlans.TrueGlint + 0.3f,
+                SpellPose.TrueClasp => SpellPlans.TrueDomainDelay + 0.3f,
                 _ => float.MaxValue,
             };
             if (t > ends) SetPose(SpellPose.None);
@@ -380,6 +406,7 @@ namespace SuddenMageEncounter
             if (Pose == SpellPose.BiteCrouch && _biteAt < 0f && t > SpellPlans.BiteCrouch + 0.2f && !_pc.Motor.Ragdolled) SetPose(SpellPose.None);
             // Descending Hammer: thrown out of the crouch or the leap, or it never came down: the hammer goes
             if (Pose == SpellPose.HammerLeap && !_pc.Motor.Leaping && t > SpellPlans.HammerCrouch + 0.05f) SetPose(SpellPose.None);
+            if (Pose == SpellPose.TrueLeap && !_pc.Motor.Leaping && t > SpellPlans.HammerCrouch + 0.05f) SetPose(SpellPose.None);
         }
 
         /// <summary>Our Lovers beam (thrown or tethered), if it's still going.</summary>
@@ -431,19 +458,23 @@ namespace SuddenMageEncounter
             if (info.id == CardId.TheLovers && OwnTether() != null) { _pc.RequestLoversCancel(); return; }
             // the grapple hook out: pressing it again lets go (free)
             if (info.id == CardId.GrappleHook && OwnHook() != null) { _pc.RequestCardCancel(CardId.GrappleHook); return; }
+            if (info.id == CardId.CheckPoint && OwnMark() != null) { _pc.RequestCardCancel(CardId.CheckPoint); return; } // back to the marker
             // under Submerge (or diving in): no other card meanwhile (letting go of its key brings you out)
             if (_pc.Status.Value.SubUntil > WorldNet.Now)
             {
                 if (info.id != CardId.Submerge) Denied?.Invoke(slot);
                 return;
             }
-            // holding a pot: no other card; the Fly Trap pressed again is thrown
+            // holding a pot: no other card; the Fly Trap or Cactus pressed again is thrown; the Sunflower, Coconut or Pine Tree is set down
             var pot = OwnPot();
             if (pot != null)
             {
-                bool trap = info.id == CardId.FlyTrap && pot.kind == SpellPlans.PotFlyTrap && WorldNet.Now - pot.start > 0.15;
-                bool pine = info.id == CardId.PineTree && pot.kind == SpellPlans.PotPine && WorldNet.Now - pot.start > SpellPlans.PotGrow;
-                if (trap || pine)
+                bool mine = SpellPlans.PotKind(info.id) == pot.kind;
+                bool grown = WorldNet.Now - pot.start > SpellPlans.PotGrow;
+                bool trap = mine && (info.id == CardId.FlyTrap && WorldNet.Now - pot.start > 0.15 || info.id == CardId.Cactus && grown);
+                bool setDown = mine && grown && (info.id == CardId.Sunflower || info.id == CardId.Coconut || info.id == CardId.PineTree);
+                if (setDown) { _pc.RequestCardCancel(info.id); return; }
+                if (trap)
                 {
                     _pc.RequestCardCancel(info.id);
                     SetPose(SpellPose.PotThrow);
@@ -500,6 +531,7 @@ namespace SuddenMageEncounter
                 CardId.BubbleBomb => SpellPose.WaterHold,
                 CardId.TheHermit => SpellPose.None,
                 CardId.HammerSpin => SpellPose.HammerSpinCharge,
+                CardId.KnuckleDown => SpellPose.KnuckleCharge,
                 _ => SpellPose.HoldWall,
             });
             _heldSince = Time.time;
@@ -538,7 +570,7 @@ namespace SuddenMageEncounter
             switch (info.id)
             {
                 case CardId.SummonWall:
-                    if (!GroundTarget(out target) || !SpellPlans.PlanWall(world, target, yaw).valid) { Denied?.Invoke(slot); return false; }
+                    if (!GroundTarget(out target) || !SpellPlans.PlanWall(world, target, yaw, WallScale).valid) { Denied?.Invoke(slot); return false; }
                     SetPose(SpellPose.CastWall);
                     break;
                 case CardId.FoldingHands:
@@ -877,11 +909,150 @@ namespace SuddenMageEncounter
                 case CardId.Cactus:
                 case CardId.FlyTrap:
                 case CardId.PineTree:
+                case CardId.Coconut:
                     SetPose(SpellPose.PotHold); // (held until the pot's gone: see the gestures below)
                     break;
                 case CardId.Hammerang:
                     SetPose(SpellPose.RangThrow); // the left hand out... flung forward
                     break;
+                case CardId.Zeus:
+                    SetPose(SpellPose.LeftArmUp); // the left hand raised to the sky
+                    break;
+                case CardId.SeismicStomp:
+                {
+                    if (_pc.Motor.IsGrounded) { Denied?.Invoke(slot); return false; } // only from the air
+                    // driven down along the aim (never flatter than a steep dive)
+                    Vector3 dir = CameraRig.AimRay.direction;
+                    if (dir.y > -SpellPlans.StompMinDown)
+                    {
+                        Vector3 flat = new Vector3(dir.x, 0f, dir.z).normalized * Mathf.Sqrt(1f - SpellPlans.StompMinDown * SpellPlans.StompMinDown);
+                        dir = flat + Vector3.down * SpellPlans.StompMinDown;
+                    }
+                    _pc.Motor.Knock(dir.normalized * SpellPlans.StompSpeed, 0f);
+                    _stomping = true;
+                    _stompAt = Time.time;
+                    SetPose(SpellPose.Dash);
+                    break;
+                }
+                case CardId.PowerUp:
+                    // (no gesture: a turquoise streak follows the body while it lasts: MetaBodyFx)
+                    break;
+                case CardId.FinalForm:
+                    if (_pc.ManaNow < 1f || _pc.IsFinal) { Denied?.Invoke(slot); return false; }
+                    _pc.Motor.Root(SpellPlans.FinalKneel);
+                    _pc.Motor.FaceLock(SpellPlans.FinalKneel);
+                    SetPose(SpellPose.FinalKneel);
+                    break;
+                case CardId.CheckPoint:
+                    SetPose(SpellPose.ClaspBrief); // hands clasped together a moment
+                    break;
+                case CardId.AoE:
+                    SetPose(SpellPose.ShoveCast);
+                    break;
+                case CardId.DoT:
+                {
+                    var t = FindDotTarget();
+                    if (t == null) { NoTarget?.Invoke(); return false; } // no cost, no cooldown
+                    targetId = t.NetworkObjectId;
+                    SetPose(SpellPose.HexPoint);
+                    break;
+                }
+                case CardId.FlurryOfBlows:
+                    _punching = true;
+                    _punchSlot = slot;
+                    SetPose(SpellPose.FlurryPunch);
+                    break;
+                case CardId.KnuckleDown:
+                    targetId = (ulong)Mathf.RoundToInt(Mathf.Clamp(_heldFor, 0f, 30f) * 1000f); // how long it was charged
+                    _pc.Motor.Root(SpellPlans.KnuckleSlamTime + 0.15f);
+                    SetPose(SpellPose.KnuckleSlam);
+                    break;
+                case CardId.SecondWind:
+                    SetPose(_pc.Status.Value.WindOn ? SpellPose.UncrossArms : SpellPose.CrossArms);
+                    break;
+                case CardId.LDPB:
+                {
+                    var t = FindLdpbTarget();
+                    if (t == null) { SetPose(SpellPose.LdpbMiss); break; } // a grab at nothing (the mana's still gone)
+                    targetId = t.NetworkObjectId;
+                    _ldpbPhase = 1;
+                    _ldpbAt = Time.time;
+                    _ldpbStart = Time.time;
+                    _pc.Motor.Root(SpellPlans.LdpbLift);
+                    SetPose(SpellPose.LdpbCarry);
+                    break;
+                }
+                case CardId.Ares:
+                    // down on both knees in prayer: no moving or turning (the camera still looks round)
+                    _pc.Motor.Root(SpellPlans.AresKneel);
+                    _pc.Motor.FaceLock(SpellPlans.AresKneel);
+                    SetPose(SpellPose.AresKneel);
+                    break;
+                case CardId.Demeter:
+                    SetPose(SpellPose.CastWall); // both hands raised halfway up
+                    break;
+                case CardId.Apollo:
+                    // crouched to the ground: no moving or turning (the camera still looks round)
+                    _pc.Motor.Root(SpellPlans.SongCrouch);
+                    _pc.Motor.FaceLock(SpellPlans.SongCrouch);
+                    SetPose(SpellPose.IceCrouch);
+                    break;
+                case CardId.TrueBlade:
+                {
+                    int level = _pc.TrueLevel.Value;
+                    targetId = (ulong)level;
+                    _trueLevel = level;
+                    _trueAt = -1f;
+                    switch (level)
+                    {
+                        case 1:
+                        case 3:
+                            _pc.Motor.Root(SpellPlans.TrueWindup);
+                            SetPose(SpellPose.TruePoint);
+                            break;
+                        case 2:
+                            _pc.Motor.Root(SpellPlans.TrueWindup);
+                            SetPose(SpellPose.TrueCross);
+                            break;
+                        case 4:
+                            target = SpellPlans.FlowDestination(world, _pc.FeetPosition, yaw, SpellPlans.TrueBlinkDistance); // where the feet land
+                            if ((target - _pc.FeetPosition).sqrMagnitude < 0.25f) { Denied?.Invoke(slot); return false; } // a wall right in front
+                            _pc.Motor.Root(SpellPlans.TrueWindup);
+                            _pc.Motor.FaceLock(SpellPlans.TrueWindup + SpellPlans.TrueBlinkTime);
+                            _trueTarget = target;
+                            _trueAt = Time.time + SpellPlans.TrueWindup;
+                            SetPose(SpellPose.TrueCross);
+                            break;
+                        case 5:
+                            _pc.Motor.Root(SpellPlans.TrueWindup);
+                            _trueAt = Time.time + SpellPlans.TrueWindup;
+                            SetPose(SpellPose.TrueRush);
+                            break;
+                        case 6:
+                            _pc.Motor.Root(SpellPlans.TrueBarrageTime); // (turning still works: it follows the aim)
+                            SetPose(SpellPose.TruePoint);
+                            break;
+                        case 7:
+                            _pc.Motor.HammerLeap(SpellPlans.HammerCrouch); // Descending Hammer's leap
+                            SetPose(SpellPose.TrueLeap);
+                            break;
+                        case 8:
+                            _pc.Motor.Root(SpellPlans.TrueWindup);
+                            _trueAt = Time.time + SpellPlans.TrueWindup;
+                            SetPose(SpellPose.TrueFloat);
+                            break;
+                        case 9:
+                            _pc.Motor.Root(SpellPlans.TrueGlint + 0.2f);
+                            _trueAt = Time.time + SpellPlans.TrueGlint;
+                            SetPose(SpellPose.TrueRaise);
+                            break;
+                        default: // 10, 13
+                            _pc.Motor.Root(SpellPlans.TrueDomainDelay);
+                            SetPose(SpellPose.TrueClasp);
+                            break;
+                    }
+                    break;
+                }
                 case CardId.Death:
                     _pc.Motor.Siphon(SpellPlans.DeathDashTime); // Mana Siphon's charge, twice as long
                     SetPose(SpellPose.DeathDash);
@@ -976,10 +1147,10 @@ namespace SuddenMageEncounter
                     return false;
             }
             _pc.RequestCast(slot, info.id, target, yaw, targetId);
-            _cooldownUntil[slot] = Time.time + Cards.Cooldown;
+            _cooldownUntil[slot] = Time.time + CooldownOf(slot);
             // The Fool: the slot is held only until the rolled card arrives, then it's ready at once
             _foolRolling[slot] = info.id == CardId.TheFool && !free;
-            _castUntil = Time.time + (fuse ? SpellPlans.FuseCharge + 0.3f : Cards.CastTime(info.id));
+            _castUntil = Time.time + (fuse ? SpellPlans.FuseCharge + 0.3f : info.id == CardId.TrueBlade ? SpellPlans.TrueCastTime(_trueLevel) : Cards.CastTime(info.id));
             if (info.costType == CostType.Mana && !free) _predictedSpend += _pc.CostOf(info);
             _predictedAt = Time.time;
             return true;
@@ -1006,7 +1177,8 @@ namespace SuddenMageEncounter
             Vector3 aim = CameraRig.AimRay.direction;
             aim.y = Mathf.Clamp(aim.y, -0.3f, 0.6f);
             _castUntil = 0f; // (the lunge is the bite: it isn't cut short by being knocked about)
-            _pc.Motor.Knock(aim.normalized * SpellPlans.BiteSpeed + Vector3.up * SpellPlans.BiteUp, SpellPlans.BiteRagdoll);
+            float fling = _pc.IsFinal ? SpellPlans.FinalBiteSpeed : 1f; // (Final Form: twice as fast)
+            _pc.Motor.Knock(aim.normalized * SpellPlans.BiteSpeed * fling + Vector3.up * SpellPlans.BiteUp, SpellPlans.BiteRagdoll);
             _pc.Motor.StandOnLanding(); // limp until it comes down on the floor (biting someone or not)
         }
 
@@ -1018,6 +1190,37 @@ namespace SuddenMageEncounter
         GameObject _justiceBody;
         readonly System.Collections.Generic.HashSet<GameObject> _investigated = new();
         int _heavenStage;
+
+        // ---------------- True Blade ----------------
+
+        float _trueAt = -1f;
+        int _trueLevel = 1;
+        Vector3 _trueTarget;
+
+        /// <summary>True Blade's second step, after its gesture: 4 the blink, 5 the rush, 8 the leap into the float, 9 pointing.</summary>
+        void TickTrue()
+        {
+            if (_trueAt < 0f || Time.time < _trueAt) return;
+            _trueAt = -1f;
+            if (!_pc.IsAlive || _pc.Motor.Ragdolled) return;
+            switch (_trueLevel)
+            {
+                case 4:
+                    // a blink: there in one go (the way was cut open when it was cast)
+                    _pc.Motor.MoveTo(_trueTarget + (_pc.transform.position - _pc.FeetPosition), _pc.Motor.Yaw, Vector3.zero);
+                    break;
+                case 5:
+                    _pc.Motor.Siphon(SpellPlans.TrueRushTime);
+                    break;
+                case 8:
+                    _pc.Motor.Knock(Vector3.up * SpellPlans.TrueFloatUp, 0f);
+                    _pc.Motor.Float(SpellPlans.TrueRainEnd - SpellPlans.TrueWindup);
+                    break;
+                case 9:
+                    SetPose(SpellPose.TruePoint);
+                    break;
+            }
+        }
 
         /// <summary>Heavenly Slash: the crouch is over, the leap; up there, the pose; then the cut (the server sends it).</summary>
         void TickHeaven()
@@ -1161,6 +1364,119 @@ namespace SuddenMageEncounter
         }
 
         /// <summary>The Flame Thrower: held on the button. Rooted, hands out, nothing else cast, until it's let go.</summary>
+        // ---------------- Hands cards, Seismic Stomp, Check Point, DoT (owner) ----------------
+
+        bool _punching, _stomping;
+        int _punchSlot, _ldpbPhase;
+        float _stompAt, _ldpbAt, _ldpbStart;
+
+        WorldNet.MarkFx OwnMark() => WorldNet.Instance != null && _pc != null ? WorldNet.Instance.OwnMark(_pc.NetworkObjectId) : null;
+
+        void TickHands()
+        {
+            if (_pc == null) return;
+            // Flurry of Blows: held (let go, or the server stopped it: out of mana)
+            if (_punching)
+            {
+                bool held = _pc.IsAlive && !_pc.Motor.Ragdolled && !InputMap.Blocked && GameSettings.Binds[GameSettings.AbilityAction(_punchSlot)].IsPressed && _pc.ManaNow > 0.01f;
+                if (!held)
+                {
+                    _punching = false;
+                    _pc.RequestFlurryStop();
+                    if (Pose == SpellPose.FlurryPunch) SetPose(SpellPose.None);
+                }
+                else
+                {
+                    _castUntil = Time.time + 0.15f;
+                    if (Pose != SpellPose.FlurryPunch) SetPose(SpellPose.FlurryPunch);
+                }
+            }
+            // Seismic Stomp: down onto the ground (the server is told where)
+            if (_stomping)
+            {
+                if (!_pc.IsAlive || _pc.Motor.Ragdolled || Time.time > _stompAt + SpellPlans.StompMaxTime) _stomping = false;
+                else if (Time.time > _stompAt + 0.05f && _pc.Motor.IsGrounded)
+                {
+                    _stomping = false;
+                    _pc.RequestStompLand(_pc.FeetPosition);
+                    SetPose(SpellPose.Platform);
+                    CameraRig.ShakeFrom(_pc.FeetPosition, 0.5f, 0.3f);
+                }
+            }
+            // L.D.P.B.: up onto the shoulders, up into the air, a glint, straight down
+            if (_ldpbPhase > 0)
+            {
+                _castUntil = Time.time + 0.15f;
+                if (!_pc.IsAlive || _pc.Motor.Ragdolled || Time.time > _ldpbStart + SpellPlans.LdpbMaxTime) { _ldpbPhase = 0; SetPose(SpellPose.None); return; }
+                switch (_ldpbPhase)
+                {
+                    case 1: // lifted onto the shoulders
+                        if (Time.time < _ldpbAt + SpellPlans.LdpbLift) break;
+                        _pc.Motor.Knock(Vector3.up * SpellPlans.LdpbRise, 0f);
+                        _ldpbPhase = 2;
+                        _ldpbAt = Time.time;
+                        break;
+                    case 2: // rising: at the top, the glint
+                        if (Time.time < _ldpbAt + 0.15f || _pc.Motor.Velocity.y > 0.5f) break;
+                        _pc.RequestLdpbGlint();
+                        _ldpbPhase = 3;
+                        _ldpbAt = Time.time;
+                        break;
+                    case 3: // hanging there a moment
+                        _pc.Motor.Knock(Vector3.zero, 0f);
+                        if (Time.time < _ldpbAt + SpellPlans.LdpbGlint) break;
+                        _pc.Motor.Knock(Vector3.down * SpellPlans.LdpbDive, 0f);
+                        _ldpbPhase = 4;
+                        _ldpbAt = Time.time;
+                        break;
+                    case 4: // the dive: down
+                        if (Time.time < _ldpbAt + 0.05f || !_pc.Motor.IsGrounded) break;
+                        _pc.RequestLdpbSlam(_pc.FeetPosition);
+                        CameraRig.ShakeFrom(_pc.FeetPosition, 0.7f, 0.35f);
+                        _ldpbPhase = 0;
+                        SetPose(SpellPose.Platform);
+                        break;
+                }
+            }
+        }
+
+        /// <summary>DoT: the enemy nearest where the centre dot is (within 3 m of it), not one already burning.</summary>
+        Combatant FindDotTarget()
+        {
+            Vector3 at = SpellPlans.AimPoint(_pc, SpellPlans.DotReach);
+            Combatant best = null;
+            float bestD = SpellPlans.DotPick;
+            double now = WorldNet.Now;
+            foreach (var c in Combatant.Registry)
+            {
+                if (c == null || c == _pc || !c.IsAlive || !c.Visible || Combatant.Allies(_pc, c) || c.Status.Value.Taken(now) || c.Status.Value.Dot(now)) continue;
+                Vector3 feet = c.FeetPosition, top = feet + Vector3.up * 1.9f * c.transform.localScale.y, ab = top - feet;
+                float u = Mathf.Clamp01(Vector3.Dot(at - feet, ab) / ab.sqrMagnitude);
+                float d = (at - (feet + ab * u)).magnitude;
+                if (d < bestD) { bestD = d; best = c; }
+            }
+            return best;
+        }
+
+        /// <summary>L.D.P.B.: the enemy nearest the centre dot, within reach of you (body to body), not lying ragdolled.</summary>
+        Combatant FindLdpbTarget()
+        {
+            var ray = CameraRig.AimRay;
+            Combatant best = null;
+            float bestAngle = 75f;
+            double now = WorldNet.Now;
+            foreach (var c in Combatant.Registry)
+            {
+                if (c == null || c == _pc || !c.IsAlive || !c.Visible || Combatant.Allies(_pc, c) || c.Status.Value.Taken(now)) continue;
+                if ((c.ViewFlags & NetState.Ragdoll) != 0) continue;
+                Vector3 d = c.transform.position - _pc.transform.position;
+                if (new Vector2(d.x, d.z).magnitude > SpellPlans.LdpbReach + 0.8f || Mathf.Abs(d.y) > 1.5f) continue;
+                float angle = Vector3.Angle(ray.direction, c.transform.position + Vector3.up * 0.3f - ray.origin);
+                if (angle < bestAngle) { bestAngle = angle; best = c; }
+            }
+            return best;
+        }
+
         void TickFlameThrower()
         {
             if (!_flaming) return;
@@ -1603,7 +1919,7 @@ namespace SuddenMageEncounter
             {
                 case CardId.SummonWall:
                 {
-                    var plan = ok ? SpellPlans.PlanWall(world, target, yaw) : null;
+                    var plan = ok ? SpellPlans.PlanWall(world, target, yaw, WallScale) : null;
                     if (plan == null) { _indicator.Hide(); return; }
                     _indicator.ShowWall(plan);
                     break;
@@ -1693,6 +2009,15 @@ namespace SuddenMageEncounter
                     _indicator.ShowIceLine(SpellPlans.IceGround(world, _pc.FeetPosition, dir), dir);
                     break;
                 }
+                case CardId.Demeter:
+                    _indicator.ShowWheat(_pc.FeetPosition);
+                    break;
+                case CardId.KnuckleDown:
+                    _indicator.ShowKnuckle(_pc.FeetPosition, Quaternion.Euler(0, yaw, 0) * Vector3.forward, SpellPlans.KnuckleCharge(Time.time - _heldSince));
+                    break;
+                case CardId.Apollo:
+                    _indicator.ShowSong(_pc.FeetPosition, Quaternion.Euler(0, yaw, 0) * Vector3.forward);
+                    break;
                 case CardId.TheHermit:
                 {
                     var plan = SpellPlans.PlanHouse(world, SpellPlans.HouseFeet(_pc), yaw);

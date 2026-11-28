@@ -131,8 +131,8 @@ namespace SuddenMageEncounter
         public const float HeavenRange = 30f, HeavenSpeed = 60f;
         public const float HeavenHalf0 = 0.5f, HeavenHalf1 = 16.5f; // the cut's half length where it leaves the caster, and 30 m out (it widens twice as fast as it first did)
         public const float HeavenHalfThick = 0.3f;
-        public const int HeavenStrikes = 4;
-        public const float HeavenDamage = 10f;               // a strike
+        public const int HeavenStrikes = 7;
+        public const float HeavenDamage = 5f;                // a strike (7 x 5 = 35)
         public const float HeavenKnock = 10f, HeavenKnockUp = 7f, HeavenRagdoll = 1.3f;
 
         /// <summary>Lying on its side in the air (degrees rolled about the way it faces): rolled over as it poses, back up after the cut.</summary>

@@ -599,6 +599,21 @@ namespace SuddenMageEncounter
             return v;
         }
 
+        // ------------------------------------------------------------------ plants (the Pine Tree)
+
+        readonly Dictionary<int, ushort> _plants = new();
+
+        /// <summary>The palette entry for a plant voxel of this colour (breakable), added the first time it's needed. Call it only while applying an op.</summary>
+        public ushort PlantValue(Color32 c)
+        {
+            int key = c.r | c.g << 8 | c.b << 16;
+            if (_plants.TryGetValue(key, out var v)) return v;
+            Palette.Add(new VoxelMaterial { color = new Color32(c.r, c.g, c.b, 255) });
+            v = (ushort)(Palette.Count - 1);
+            _plants[key] = v;
+            return v;
+        }
+
         /// <summary>Is this Death's black bile?</summary>
         public bool IsBile(ushort v) => v != 0 && _isBile.Contains(v);
 

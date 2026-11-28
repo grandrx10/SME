@@ -108,6 +108,7 @@ namespace SuddenMageEncounter
         /// <summary>The caster's owner says the leap touched down at <paramref name="point"/> (on a surface facing <paramref name="normal"/>).</summary>
         public static void HammerSlam(PlayerController caster, Vector3 point, Vector3 normal)
         {
+            if (TrueLand(caster, point)) return; // (True Blade 7's leap)
             double now = WorldNet.Now;
             var leap = LeapsS.Find(l => l.caster == caster);
             if (leap == null || now < leap.start + SpellPlans.HammerCrouch - 0.15) return;

@@ -947,6 +947,7 @@ namespace SuddenMageEncounter
             public RawImage costIcon;
             public Text costText;
             public CardId shown = (CardId)255;
+            public int shownLevel;
         }
         readonly AbilityBox[] _abilities = new AbilityBox[Loadout.Slots];
         readonly float[] _denied = new float[Loadout.Slots];
@@ -1370,10 +1371,12 @@ namespace SuddenMageEncounter
             {
                 var b = _abilities[i];
                 var card = pc.Caster.CardIn(i);
-                if (card != b.shown)
+                int level = card == CardId.TrueBlade ? pc.TrueLevel.Value : 0; // (True Blade's art changes as it evolves)
+                if (card != b.shown || level != b.shownLevel)
                 {
                     b.shown = card;
-                    b.symbol.texture = card != CardId.None ? CardSymbols.Get(card, 128) : null;
+                    b.shownLevel = level;
+                    b.symbol.texture = card != CardId.None ? CardSymbols.Get(card, 128, level) : null;
                     b.symbol.enabled = card != CardId.None;
                     var info = Cards.Get(card);
                     b.cost.gameObject.SetActive(info != null);
@@ -1385,7 +1388,7 @@ namespace SuddenMageEncounter
                 }
                 var shownInfo = Cards.Get(card);
                 if (shownInfo != null) // (every frame: a Fool card is free)
-                    b.costText.text = shownInfo.costType == CostType.Passive ? "P" : pc.Caster.CostIn(i).ToString();
+                    b.costText.text = shownInfo.costType == CostType.Passive ? "P" : card == CardId.FinalForm && !pc.Caster.IsFree(i) ? "X" : pc.Caster.CostIn(i).ToString();
                 if (_hudKeysDirty) b.key.text = GameSettings.Binds[GameSettings.AbilityAction(i)].ShortName;
                 bool empty = card == CardId.None;
                 float running = pc.Caster.RunningLeft(i); // The Magician still going: shown as a sweep, not red
@@ -1397,7 +1400,7 @@ namespace SuddenMageEncounter
                 if (_denied[i] > 0f) back = Color.Lerp(back, DeniedRed, 0.6f);
                 b.back.color = back;
                 b.frame.color = pc.Caster.HoldingSlot == i ? UIFactory.Accent : new Color(0, 0, 0, empty ? 0.3f : 0.85f);
-                float cd = Mathf.Max(pc.Caster.CooldownLeft(i) / Cards.Cooldown, running);
+                float cd = Mathf.Max(pc.Caster.CooldownLeft(i) / Mathf.Max(0.01f, pc.Caster.CooldownOf(i)), running);
                 b.cooldown.fillAmount = cd;
                 b.cooldown.enabled = cd > 0f;
                 float shake = _denied[i] > 0f ? Mathf.Sin(_denied[i] * 80f) * 4f * _denied[i] / 0.35f : 0f;

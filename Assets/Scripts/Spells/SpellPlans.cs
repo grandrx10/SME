@@ -29,7 +29,7 @@ namespace SuddenMageEncounter
             public readonly List<ushort> values = new();
         }
 
-        public static WallPlan PlanWall(VoxelWorld w, Vector3 target, float yaw)
+        public static WallPlan PlanWall(VoxelWorld w, Vector3 target, float yaw, int scale = 1)
         {
             var plan = new WallPlan { yaw = yaw, center = target };
             if (w == null) return plan;
@@ -41,7 +41,7 @@ namespace SuddenMageEncounter
 
             Quaternion rot = Quaternion.Euler(0, yaw, 0);
             Vector3 right = rot * Vector3.right, fwd = rot * Vector3.forward;
-            float halfL = WallLength * VoxelWorld.Size * 0.5f, halfT = WallThick * VoxelWorld.Size * 0.5f;
+            float halfL = WallLength * scale * VoxelWorld.Size * 0.5f, halfT = WallThick * scale * VoxelWorld.Size * 0.5f; // (Final Form: scale 2)
             float trenchOut = halfT + VoxelWorld.Size * 1.01f;
             int r = Mathf.CeilToInt((halfL + trenchOut) / VoxelWorld.Size) + 1;
             int footprint = 0, grounded = 0;
@@ -76,12 +76,12 @@ namespace SuddenMageEncounter
                     ushort lv = w.Get(x, y, z);
                     if (lv != 0 && !w.IsIndestructible(lv)) plan.lifted.Add(new Vector3Int(x, y, z));
                 }
-                for (int y = top - WallDepth + 1; y <= top + WallHeight; y++)
+                for (int y = top - WallDepth + 1; y <= top + WallHeight * scale; y++)
                 {
                     var p = new Vector3Int(x, y, z);
                     if (w.IsIndestructible(w.Get(p))) continue;
                     plan.cells.Add(p);
-                    plan.values.Add(y == top + WallHeight ? surface : body);
+                    plan.values.Add(y == top + WallHeight * scale ? surface : body);
                 }
             }
             plan.valid = footprint > 0 && grounded * 2 >= footprint;
@@ -461,6 +461,13 @@ namespace SuddenMageEncounter
         /// <summary>How much harder the caster is kicked back after holding it <paramref name="held"/> s.</summary>
         public static float EscapeKnockScale(float held) => Mathf.Pow(EscapeKnockGrow, Mathf.Clamp(held, 0f, EscapeChargeMax) / EscapeChargeStep);
         /// <summary>Where the clap goes off: in front of the caster (body centre <paramref name="pos"/>), fixed when it's let go.</summary>
+        public const float EscapeHitKnock = 10f, EscapeHitKnockUp = 6f, EscapeHitRagdoll = 1f; // anyone in the blast, uncharged...
+        public const float EscapeHitGrow = 0.5f;          // ...thrown this much harder for every second it was held (2x at full charge)
+        /// <summary>How hard the blast throws whoever's in it after holding it <paramref name="held"/> s: 1, up to 2.</summary>
+        public static float EscapeHitScale(float held) => 1f + EscapeHitGrow * Mathf.Clamp(held, 0f, EscapeChargeMax);
+        /// <summary>Burns the blast sets on whoever's in it after holding it <paramref name="held"/> s: 1, 2 from a second, 3 at full charge.</summary>
+        public static int EscapeBurns(float held) => 1 + Mathf.FloorToInt(Mathf.Clamp(held, 0f, EscapeChargeMax) / EscapeChargeStep + 0.01f);
+
         public static Vector3 EscapeSpot(Vector3 pos, float yaw) => pos + Quaternion.Euler(0f, yaw, 0f) * Vector3.forward * EscapeReach + Vector3.up * 0.1f;
         /// <summary>The crater's centre (the explosion itself), below the clap.</summary>
         public static Vector3 EscapeCraterCentre(Vector3 spot) => spot + Vector3.down * 0.6f;
@@ -468,14 +475,18 @@ namespace SuddenMageEncounter
         public static float EscapeCraterRadius(float held) => Mathf.RoundToInt(EscapeCrater4 * EscapeSize(held)) / 4f * VoxelWorld.Size;
 
         // ---------------------------------------------------------------- Tarot
-        public const float MagicianTime = 5f;            // double mana regeneration for this long
+        public const float MagicianPerEnemy = 0.5f;      // The Magician: this much more mana a second per enemy near...
+        public const float MagicianNear = 10.5f;         // ...this near (until hurt, ragdolled, or hurting someone)...
+        public const float MagicianTime = 10f;           // ...for this long at most
         public const float PriestessDelay = 1f;          // the sun shows this long before the flash
         public const float PriestessFlash = 0.15f;       // looking at the caster during this window blinds you
         public const float BlindFade = 2f;               // white screen fading out
         public const float DomainDelay = 0.5f;           // startup: rooted, hands clasped, symbols pouring out (hurt / thrown = cancelled)
         public const float DomainGrow = 0.2f;            // expands to full size this fast
         public const float EmpressRadius = 11.25f, EmperorRadius = 6.8f;
-        public static float DomainRadius(byte kind) => kind == 0 ? EmpressRadius : EmperorRadius;
+        public static float DomainRadius(byte kind) => kind switch { 0 => EmpressRadius, 1 => EmperorRadius, 3 => TrueDomainRadiusOf(true), _ => TrueDomainRadiusOf(false) };
+        /// <summary>How long a domain of this kind lasts once formed (0 Empress, 1 Emperor, 2 / 3 True Blade's rings).</summary>
+        public static float DomainTime(byte kind) => kind switch { 0 => EmpressTime, 1 => EmperorTime, _ => TrueDomainTime };
         public const float EmpressTime = 10f, EmpressDamage = 1.25f;
         public const float EmpressTrapTime = 5f;         // caught in it: silenced and chained this long (once per domain)
         public const float ChainSlack = 0.4f;            // trapped: pulled back once this far inside the Empress's edge
@@ -747,7 +758,7 @@ namespace SuddenMageEncounter
         // ---------------------------------------------------------------- Bubble Away
         public const float BubbleWindup = 0.3f;          // hands come together, then the bubble forms
         public const ulong BubbleFromRagdoll = 1;        // (sent as the cast's target id) cast while knocked down: it forms at once
-        public const float BubbleTime = 2f, BubbleHp = 40f;
+        public const float BubbleTime = 2f, BubbleHp = 20f;
         public const float BubbleRadius = 1.2f;
         public const float BubbleRise = 1.8f;            // m/s up
         public const float BubbleMove = 3f;              // m/s steering across
@@ -1132,7 +1143,7 @@ namespace SuddenMageEncounter
         public const float HammerCrouch = 0.3f;         // down on one knee, then the leap
         public const float LeapForward = 16.5f, LeapUp = 12f; // the leap's speed (m/s): about 3.6 m high, 20 m on level ground
         public const float LeapSteer = 720f;            // deg/s the mouse turns the leap (free redirect)
-        public const float LeapMaxAir = 3f;             // never came down (off the edge): no slam
+        public const float LeapMaxAir = 30f;            // (the leap lasts until it touches down, portals or not: the server only forgets it after this)
         public const float SlamLead = 0.14f;            // the swing down starts this long before touching down (HammerMotion.SlamSwing, about)
         public const float CraterRadius = 3f;           // what's broken and who's hit: the shockwave is drawn exactly this wide
         public const float CraterDepth = 1f;            // 4 voxels deep in the middle, nothing at the edge
@@ -1238,12 +1249,12 @@ namespace SuddenMageEncounter
         /// voxels in the way (they're cut), but stopping short of anything that can't be cut (indestructible voxels,
         /// normal meshes). Returns the landing spot for the feet.
         /// </summary>
-        public static Vector3 FlowDestination(VoxelWorld w, Vector3 feet, float yaw)
+        public static Vector3 FlowDestination(VoxelWorld w, Vector3 feet, float yaw, float distance = FlowDistance)
         {
             Vector3 dir = Level(yaw);
             Vector3 best = feet;
             const float step = 0.25f;
-            for (float d = step; d <= FlowDistance + 1e-3f; d += step)
+            for (float d = step; d <= distance + 1e-3f; d += step)
             {
                 Vector3 p = feet + dir * d;
                 if (FlowBlocked(w, p)) break;
@@ -1260,7 +1271,13 @@ namespace SuddenMageEncounter
             Vector3 a = feet + Vector3.up * 0.45f, b = feet + Vector3.up * 1.5f;
             int n = Physics.OverlapCapsuleNonAlloc(a, b, 0.32f, Probe, Layers.EnvironmentMask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
-                if (!VoxelWorld.IsVoxelCollider(Probe[i])) return true; // a plain mesh, a portal slab...
+            {
+                var c = Probe[i];
+                if (VoxelWorld.IsVoxelCollider(c)) continue;
+                if (c.attachedRigidbody != null && !c.attachedRigidbody.isKinematic) continue; // (loose debris, a ragdoll: not a wall)
+                if (c.GetComponentInParent<Combatant>() != null) continue;                     // (someone standing there: cut through them)
+                return true; // a plain mesh, a portal slab...
+            }
             if (w == null) return false;
             var min = w.CellOf(feet + new Vector3(-0.3f, 0.1f, -0.3f));
             var max = w.CellOf(feet + new Vector3(0.3f, 1.85f, 0.3f));

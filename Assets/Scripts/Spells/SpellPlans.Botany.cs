@@ -9,7 +9,7 @@ namespace SuddenMageEncounter
     public static partial class SpellPlans
     {
         // ---------------------------------------------------------------- the pot
-        public const byte PotSunflower = 1, PotCactus = 2, PotFlyTrap = 3, PotPine = 5; // (4 is Smallify Hex's)
+        public const byte PotSunflower = 1, PotCactus = 2, PotFlyTrap = 3, PotPine = 5, PotCoconut = 6; // (4 is Smallify Hex's)
         public const float PotAppear = 0.2f;                 // the pot phases into the hands (dithers in)...
         public const float PotGrow = 0.3f;                   // ...and the plant grows up out of it
         public const float PotVanish = 0.25f;                // gone: dithered away
@@ -25,6 +25,7 @@ namespace SuddenMageEncounter
             CardId.Cactus => PotCactus,
             CardId.FlyTrap => PotFlyTrap,
             CardId.PineTree => PotPine,
+            CardId.Coconut => PotCoconut,
             _ => 0,
         };
 
@@ -61,9 +62,15 @@ namespace SuddenMageEncounter
         /// </summary>
         public static Vector3 FlowerAim(Combatant c, Vector3 from)
         {
+            Vector3 at = AimPoint(c), d = at - from;
+            return d.sqrMagnitude > 0.04f ? d.normalized : Quaternion.Euler(c.ViewPitch, c.ViewYaw, 0f) * Vector3.forward;
+        }
+
+        /// <summary>Whatever the caster's centre dot is on (<paramref name="far"/> out if nothing nearer), alike on every peer from the replicated view.</summary>
+        public static Vector3 AimPoint(Combatant c, float far = 80f)
+        {
             Vector3 view = Quaternion.Euler(c.ViewPitch, c.ViewYaw, 0f) * Vector3.forward;
             Vector3 eye = c.transform.position + Vector3.up * (0.7f * BodyGrow(c) * SmallScale(c));
-            const float far = 80f;
             Vector3 at = eye + view * far;
             float best = far;
             int n = Physics.RaycastNonAlloc(eye, view, _aimHits, far, Layers.BulletMask, QueryTriggerInteraction.Collide);
@@ -76,8 +83,7 @@ namespace SuddenMageEncounter
                 best = h.distance;
                 at = h.point;
             }
-            Vector3 d = at - from;
-            return d.sqrMagnitude > 0.04f ? d.normalized : view;
+            return at;
         }
 
         /// <summary>How far the beam gets from <paramref name="from"/>: to the first thing solid, or its full range.</summary>
@@ -108,55 +114,21 @@ namespace SuddenMageEncounter
         public const float TrapSpit = 6f, TrapSpitUp = 5f, TrapSpitRagdoll = 1f; // let go of: spat out
 
         // ---------------------------------------------------------------- Pine Tree
-        public const float PineGrow = 6f;                    // grown, the sapling grows slowly this long...
-        public const float PineShake = 1f;                   // ...shaking hard over the last of it...
-        public const float PineBig = 6f;                     // ...then it's suddenly this many times its size (the pot grows too)
-        public const float PineSaplingGrow = 1.35f;          // (the slow growth, up to this size, before it shakes)
-        public const float PinePop = 0.12f;                  // the sudden growth takes this long (overshooting a little)
-        public const float PineStay = 2.5f;                  // big, it stands this long, then dithers away
-        public const float PineDamage = 30f;                 // anyone in the big tree when it pops (the caster too)
-        public const float PineKnock = 13f, PineKnockUp = 9f, PineRagdoll = 1.5f;
-        public const float PineThrowSpeed = 20f, PineThrowUp = 5f;
-        /// <summary>When it pops, counted from the cast.</summary>
-        public const float PineBurstAt = PotGrow + PineGrow;
+        public const float PineCarry = 6f;                   // carried this long (grown), then the pot drops straight down...
+        public const float PineFallMax = 4f;                 // ...(not landed in this long: off the map, it's gone)
+        public const float PineHeight = 16f;                 // the voxel tree that bursts up where it lands: the user's model, this tall (m)
+        public const float PineRise = 0.6f;                  // rising out of the ground this long (everything in its way is smashed out at once)
+        public const float PineDamage = 30f;                 // an enemy the rising tree hits (once)
+        public const float PineKnock = 14f, PineKnockUp = 16f, PineRagdoll = 1.8f; // out from the trunk and up
+        public const float PineLift = 17f;                   // anyone else in its way (the caster too) is carried up at this speed
+        /// <summary>When the carrying's over (and the pot drops), counted from the cast.</summary>
+        public const float PineDropAt = PotGrow + PineCarry;
 
-        /// <summary>
-        /// How big the tree is against its pot at <paramref name="t"/> s from the cast: 1 (its model's size) growing slowly
-        /// to <see cref="PineSaplingGrow"/> before it pops. (The pop itself grows the pot and tree together: <see cref="PinePotScale"/>.)
-        /// </summary>
-        public static float PineSize(float t)
+        /// <summary>How far below where it ends up the rising tree is at <paramref name="t"/> s after it starts (m): fast, easing in at the top.</summary>
+        public static float PineSunk(float t)
         {
-            float g = t - PotGrow;
-            return g <= 0f ? 1f : Mathf.Lerp(1f, PineSaplingGrow, g / PineGrow);
-        }
-
-        /// <summary>The pot (and the tree in it) when it's popped: the tree is then <see cref="PineBig"/> times its model's size.</summary>
-        public const float PinePotBig = PineBig / PineSaplingGrow;
-
-        /// <summary>
-        /// How big the whole pot (and the tree in it) is at <paramref name="t"/> s from the cast: 1, then on the pop
-        /// shooting out to <see cref="PinePotBig"/> (a little past it, settling back).
-        /// </summary>
-        public static float PinePotScale(float t)
-        {
-            float u = Mathf.Clamp01((t - PineBurstAt) / PinePop);
-            if (u <= 0f) return 1f;
-            float over = Mathf.Sin(u * Mathf.PI) * 0.12f;
-            return Mathf.Lerp(1f, PinePotBig, 1f - (1f - u) * (1f - u)) + over * PinePotBig;
-        }
-
-        // thrown, it breaks the ground it hits (a bite of it, not all the way through) and bounces off
-        public const float PineSmash = 0.5f;                 // the bite's radius: this times how big the pot is now...
-        public const float PineSmashMax = 2.5f;              // ...up to this
-        public const float PineSmashSpeed = 4f;              // hitting slower than this breaks nothing
-        public const float PineSmashEvery = 0.15f;           // (at most this often)
-        public const float PineBounce = 0.5f;                // how much of its speed it bounces back with
-
-        /// <summary>How hard it shakes at <paramref name="t"/> s from the cast: 0, building to 1 just before it pops.</summary>
-        public static float PineShaking(float t)
-        {
-            float g = t - PotGrow - (PineGrow - PineShake);
-            return g <= 0f || t >= PineBurstAt ? 0f : Mathf.Clamp01(g / PineShake);
+            float u = Mathf.Clamp01(t / PineRise);
+            return PineHeight * (1f - u) * (1f - u);
         }
 
         /// <summary>When a pot of this kind (not thrown) is over, counted from the cast.</summary>
@@ -164,7 +136,8 @@ namespace SuddenMageEncounter
         {
             PotSunflower => FlowerLaserEnd,
             PotCactus => PotGrow + CactusTime,
-            PotPine => PineBurstAt + PineStay,
+            PotPine => PineDropAt + PineFallMax + 1f, // (dropped and landed before this: the tree takes over)
+            PotCoconut => CoconutDone,
             _ => PotGrow + TrapTime,
         };
 

@@ -634,7 +634,10 @@ namespace SuddenMageEncounter
             foreach (var id in _participants)
             {
                 var p = PlayerController.ServerFind(id);
-                if (p != null) p.ServerRoundPlayed();
+                if (p == null) continue;
+                // the losing side (or everyone, if nobody won)
+                if (_server.winnerTeam == 0 || !_shares.TryGetValue(id, out var team) || team != _server.winnerTeam) p.ServerGrantGold(Rewards.RoundLoss);
+                p.ServerRoundPlayed();
             }
             Broadcast();
         }
@@ -654,7 +657,9 @@ namespace SuddenMageEncounter
             foreach (var id in _participants)
             {
                 var p = PlayerController.ServerFind(id);
-                if (p != null) p.ServerRoundPlayed();
+                if (p == null) continue;
+                if (p != winner) p.ServerGrantGold(Rewards.RoundLoss); // (everyone who didn't win)
+                p.ServerRoundPlayed();
             }
             Broadcast();
         }

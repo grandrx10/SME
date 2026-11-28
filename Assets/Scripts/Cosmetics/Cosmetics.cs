@@ -9,6 +9,7 @@ namespace SuddenMageEncounter
     {
         None = 0, Shell = 1, TopHat = 2, LongHair = 3, SoftHat = 4, RiceHat = 5, Charm = 6, Glasses = 7, PuffHair = 8, Goggles = 9,
         Tie = 10, FlatHat = 11, Whiskers = 12, ChefHat = 13, Belt = 14, Hair = 15, BunnyEars = 16, WizardHat = 17, WitchHat = 18,
+        FishShoes = 19, Sneakers = 20, HairE = 21, Farmer = 22, LittleGuy = 23, PeopleSkates = 24, Cap = 25, // (FishShoes, Sneakers, PeopleSkates: out of All for now; their prefabs are kept: put their lines back in All to return them)
     }
 
     public class CosmeticInfo
@@ -41,6 +42,10 @@ namespace SuddenMageEncounter
             new() { id = CosmeticId.BunnyEars, name = "Bunny Ears", rarity = Rarity.Epic },
             new() { id = CosmeticId.WizardHat, name = "Wizard Hat", rarity = Rarity.Common },
             new() { id = CosmeticId.WitchHat, name = "Witch Hat", rarity = Rarity.Rare },
+            new() { id = CosmeticId.HairE, name = "Hair E", rarity = Rarity.Rare },
+            new() { id = CosmeticId.Farmer, name = "Farmer", rarity = Rarity.Rare },
+            new() { id = CosmeticId.LittleGuy, name = "Little Guy", rarity = Rarity.Epic },
+            new() { id = CosmeticId.Cap, name = "Cap", rarity = Rarity.Common },
         };
 
         public static CosmeticInfo Get(CosmeticId id)

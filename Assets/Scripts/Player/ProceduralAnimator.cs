@@ -30,7 +30,7 @@ namespace SuddenMageEncounter
         readonly List<(Transform t, Quaternion r, Vector3 p)> _bind = new();
         bool _initialised;
 
-        float _phase, _lean, _sideLean, _airW, _moveW, _poseW, _twist, _kneelW, _crouchW;
+        float _phase, _lean, _sideLean, _airW, _moveW, _poseW, _twist, _kneelW, _crouchW, _kneelsW;
         /// <summary>Degrees the body leans forward while crouched.</summary>
         const float CrouchLean = 14f;
         Vector3 _footL, _footR; // each foot's target, from the hips (smoothed)
@@ -500,6 +500,86 @@ namespace SuddenMageEncounter
             new(0.15f, new(0.03f, 0.1f, 0.3f), new(-0.3f, 1f, 0.15f), M(new(0.03f, 0.1f, 0.3f)), new(0.3f, 1f, 0.15f), 0f, 0.1f, 6f),
             new(SpellPlans.TowerPray, new(0.03f, 0.12f, 0.3f), new(-0.3f, 1f, 0.15f), M(new(0.03f, 0.12f, 0.3f)), new(0.3f, 1f, 0.15f), 0f, 0.1f, 6f),
         };
+        // ---- Ares: down on both knees (the hips sunk to the heels), hands clasped together in prayer ----
+        static readonly Key[] AresKneelKeys =
+        {
+            new(0.00f, new(0.2f, -0.05f, 0.25f), new(-0.3f, 0.8f, 0.5f), M(new(0.2f, -0.05f, 0.25f)), new(0.3f, 0.8f, 0.5f), 0f, 0.1f, 2f),
+            new(0.25f, new(0.03f, 0.1f, 0.3f), new(-0.3f, 1f, 0.15f), M(new(0.03f, 0.1f, 0.3f)), new(0.3f, 1f, 0.15f), 0f, 0.48f, 8f),
+            new(SpellPlans.AresKneel, new(0.03f, 0.12f, 0.3f), new(-0.3f, 1f, 0.15f), M(new(0.03f, 0.12f, 0.3f)), new(0.3f, 1f, 0.15f), 0f, 0.48f, 8f),
+        };
+        // ---- Final Form: down on both knees, arms flung out wide and up (offering themself) ----
+        static readonly Key[] FinalKneelKeys =
+        {
+            new(0.00f, new(0.22f, -0.2f, 0.2f), new(0f, -0.6f, 1f), M(new(0.22f, -0.2f, 0.2f)), new(0f, -0.6f, 1f), 0f, 0.1f, 4f),
+            new(0.25f, new(0.62f, 0.38f, 0.02f), new(1f, 0.6f, 0f), M(new(0.62f, 0.38f, 0.02f)), new(-1f, 0.6f, 0f), 0f, 0.48f, -8f),
+            new(SpellPlans.FinalKneel, new(0.64f, 0.42f, 0f), new(1f, 0.7f, 0f), M(new(0.64f, 0.42f, 0f)), new(-1f, 0.7f, 0f), 0f, 0.48f, -10f),
+        };
+        // ---- Power-Up: arms pumping fast, as if sprinting (loops: JogCycle) ----
+        const float JogCycle = 0.3f;
+        static readonly Key[] JogKeys =
+        {
+            new(0.00f, new(0.22f, -0.2f, 0.3f), new(0f, 0.4f, 1f), new(-0.22f, -0.4f, -0.14f), new(0f, -1f, -0.3f), -8f, 0.04f, 12f),
+            new(JogCycle * 0.5f, new(0.22f, -0.4f, -0.14f), new(0f, -1f, -0.3f), new(-0.22f, -0.2f, 0.3f), new(0f, 0.4f, 1f), 8f, 0.04f, 12f),
+            new(JogCycle, new(0.22f, -0.2f, 0.3f), new(0f, 0.4f, 1f), new(-0.22f, -0.4f, -0.14f), new(0f, -1f, -0.3f), -8f, 0.04f, 12f),
+        };
+        // ---- Flurry of Blows: fists up, jabbing right then left (loops: two punches) ----
+        static float PunchCycle => SpellPlans.FlurryEvery * 2f;
+        static readonly Key[] FlurryKeys =
+        {
+            new(0.00f, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, 0f, 0.06f, 6f),
+            new(SpellPlans.FlurryEvery * 0.4f, new(0.08f, 0.1f, 0.64f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, -16f, 0.06f, 10f),
+            new(SpellPlans.FlurryEvery * 0.85f, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, 0f, 0.06f, 6f),
+            new(SpellPlans.FlurryEvery, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, 0f, 0.06f, 6f),
+            new(SpellPlans.FlurryEvery * 1.4f, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.08f, 0.1f, 0.64f)), Fwd, 16f, 0.06f, 10f),
+            new(SpellPlans.FlurryEvery * 1.85f, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, 0f, 0.06f, 6f),
+            new(SpellPlans.FlurryEvery * 2f, new(0.16f, 0.06f, 0.22f), Fwd, M(new(0.16f, 0.06f, 0.22f)), Fwd, 0f, 0.06f, 6f),
+        };
+        // ---- Knuckle Down: both fists raised high over the head (charging)... then slammed down into the ground in front ----
+        static readonly Key[] KnuckleChargeKeys =
+        {
+            new(0.00f, new(0.22f, -0.2f, 0.2f), new(0f, -0.6f, 1f), M(new(0.22f, -0.2f, 0.2f)), new(0f, -0.6f, 1f), 0f, 0.05f, 2f),
+            new(0.25f, new(0.12f, 0.62f, 0.06f), new(0f, 1f, -0.2f), M(new(0.12f, 0.62f, 0.06f)), new(0f, 1f, -0.2f), 0f, 0.08f, -8f),
+        };
+        static readonly Key[] KnuckleSlamKeys =
+        {
+            new(0.00f, new(0.12f, 0.62f, 0.06f), new(0f, 1f, -0.2f), M(new(0.12f, 0.62f, 0.06f)), new(0f, 1f, -0.2f), 0f, 0.08f, -8f),
+            new(0.12f, new(0.1f, -0.95f, 0.62f), new(0f, -1f, 0.2f), M(new(0.1f, -0.95f, 0.62f)), new(0f, -1f, 0.2f), 0f, 0.45f, 36f),
+            new(0.40f, new(0.1f, -0.95f, 0.62f), new(0f, -1f, 0.2f), M(new(0.1f, -0.95f, 0.62f)), new(0f, -1f, 0.2f), 0f, 0.45f, 36f),
+        };
+        // ---- Second Wind: arms folded across the chest... and unfolded ----
+        static readonly Key[] CrossArmsKeys =
+        {
+            new(0.00f, new(0.22f, -0.38f, 0.1f), new(0f, -1f, 0.3f), new(-0.22f, -0.38f, 0.1f), new(0f, -1f, 0.3f)),
+            new(0.30f, new(-0.1f, -0.06f, 0.24f), new(-1f, 0.1f, 0.15f), new(0.1f, -0.12f, 0.22f), new(1f, 0.1f, 0.15f), 0f, 0f, -4f),
+            new(1.00f, new(-0.1f, -0.06f, 0.24f), new(-1f, 0.1f, 0.15f), new(0.1f, -0.12f, 0.22f), new(1f, 0.1f, 0.15f), 0f, 0f, -4f),
+        };
+        static readonly Key[] UncrossArmsKeys =
+        {
+            new(0.00f, new(-0.1f, -0.06f, 0.24f), new(-1f, 0.1f, 0.15f), new(0.1f, -0.12f, 0.22f), new(1f, 0.1f, 0.15f), 0f, 0f, -4f),
+            new(0.30f, new(0.3f, -0.3f, 0.12f), new(0.3f, -1f, 0.3f), new(-0.3f, -0.3f, 0.12f), new(-0.3f, -1f, 0.3f)),
+        };
+        // ---- L.D.P.B.: both hands up at the shoulders, holding someone across them; or a grab at nothing ----
+        static readonly Key[] LdpbCarryKeys =
+        {
+            new(0.00f, new(0.2f, -0.05f, 0.4f), Fwd, M(new(0.2f, -0.05f, 0.4f)), Fwd, 0f, 0.1f, 8f),
+            new(0.20f, new(0.34f, 0.4f, 0.02f), new(0f, 0.5f, -0.8f), M(new(0.34f, 0.4f, 0.02f)), new(0f, 0.5f, -0.8f), 0f, 0.05f, 4f),
+        };
+        static readonly Key[] LdpbMissKeys =
+        {
+            new(0.00f, new(0.22f, -0.2f, 0.2f), Fwd, M(new(0.22f, -0.2f, 0.2f)), Fwd, 0f, 0.05f, 4f),
+            new(0.12f, new(0.2f, 0f, 0.58f), Fwd, M(new(0.2f, 0f, 0.58f)), Fwd, 0f, 0.08f, 16f),
+            new(0.25f, new(0.05f, -0.02f, 0.5f), new(-0.6f, 0f, 1f), M(new(0.05f, -0.02f, 0.5f)), new(0.6f, 0f, 1f), 0f, 0.08f, 16f),
+            new(0.45f, new(0.05f, -0.02f, 0.5f), new(-0.6f, 0f, 1f), M(new(0.05f, -0.02f, 0.5f)), new(0.6f, 0f, 1f), 0f, 0.05f, 8f),
+        };
+
+        /// <summary>The looping gestures: how far through their loop they are.</summary>
+        static float LoopTime(SpellPose pose, float t) => pose switch
+        {
+            SpellPose.Jog => Mathf.Repeat(t, JogCycle),
+            SpellPose.FlurryPunch => Mathf.Repeat(t, PunchCycle),
+            _ => t,
+        };
+
         // ---- Undead Servitude / Summon Horde: crouched, hands held out over the ground ----
         static readonly Key[] NecroCrouchKeys =
         {
@@ -630,6 +710,42 @@ namespace SuddenMageEncounter
         };
 
         // ---- the arcane shield: the right hand held out (turned up and down to the aim in LateUpdate) ----
+        // ---- True Blade ----
+        static readonly Key[] TrueCrossKeys =
+        {
+            new(0.00f, new(-0.06f, 0.1f, 0.38f), new(-0.5f, 0.8f, 0.5f), new(0.06f, 0.04f, 0.36f), new(0.5f, 0.8f, 0.5f), 0f, 0.04f, 4f),
+            new(SpellPlans.TrueWindup - 0.04f, new(-0.08f, 0.12f, 0.36f), new(-0.5f, 0.8f, 0.5f), new(0.08f, 0.06f, 0.34f), new(0.5f, 0.8f, 0.5f), 0f, 0.06f, 6f),
+            new(SpellPlans.TrueWindup + 0.08f, new(0.46f, -0.12f, 0.3f), new(1f, -0.3f, 0.4f), M(new(0.46f, -0.12f, 0.3f)), new(-1f, -0.3f, 0.4f), 0f, 0.04f, 10f),
+        };
+        // the lunge: the right hand reaching far out in front, open, the left swept back
+        static readonly Key[] TrueRushKeys =
+        {
+            new(0.00f, new(0.2f, -0.05f, 0.4f), new(0f, 0.2f, 1f), new(-0.25f, -0.2f, 0.05f), new(0f, -1f, 0.2f), -6f, 0.05f, 8f),
+            new(SpellPlans.TrueWindup, new(0.12f, 0.12f, 0.76f), new(0f, 0.3f, 1f), new(-0.26f, -0.26f, -0.08f), new(0f, -1f, -0.3f), -14f, 0.08f, 18f),
+        };
+        // ...caught: from that reach, raised smoothly overhead-ish, still at arm's length
+        static readonly Key[] TrueGrabKeys =
+        {
+            new(0.00f, new(0.12f, 0.12f, 0.76f), new(0f, 0.3f, 1f), new(-0.26f, -0.26f, -0.08f), new(0f, -1f, -0.3f), -14f, 0.08f, 18f),
+            new(SpellPlans.TrueGrabRaise * 0.45f, new(0.12f, 0.4f, 0.7f), new(0f, 0.6f, 1f), new(-0.25f, -0.28f, 0f), new(0f, -1f, 0f), -12f, 0.05f, 10f),
+            new(SpellPlans.TrueGrabRaise, new(0.12f, 0.68f, 0.55f), new(0f, 0.9f, 0.6f), new(-0.24f, -0.3f, 0.06f), new(0f, -1f, 0.3f), -10f, 0.03f, 2f),
+        };
+        static readonly Key[] TrueLeapKeys =
+        {
+            new(0.00f, new(0.16f, 0.32f, 0.46f), new(0f, 0.9f, 0.6f), M(new(0.16f, 0.32f, 0.46f)), new(0f, 0.9f, 0.6f), 0f, 0.1f, -6f), // both hands up in front
+        };
+        static readonly Key[] TrueSlamKeys =
+        {
+            new(0.00f, new(0.16f, 0.32f, 0.46f), new(0f, 0.9f, 0.6f), M(new(0.16f, 0.32f, 0.46f)), new(0f, 0.9f, 0.6f), 0f, 0.1f, -6f),
+            new(0.08f, new(0.14f, -0.5f, 0.5f), new(0f, -1f, 0.35f), M(new(0.14f, -0.5f, 0.5f)), new(0f, -1f, 0.35f), 0f, 0.3f, 24f), // ...slammed down together
+            new(0.35f, new(0.15f, -0.46f, 0.48f), new(0f, -1f, 0.35f), M(new(0.15f, -0.46f, 0.48f)), new(0f, -1f, 0.35f), 0f, 0.18f, 15f),
+        };
+        static readonly Key[] TrueFloatKeys =
+        {
+            new(0.00f, new(0.2f, -0.2f, 0.3f), new(0f, -0.6f, 1f), new(-0.25f, -0.3f, 0.1f), new(0f, -1f, 0.3f), 0f, 0.3f, 10f),
+            new(SpellPlans.TrueWindup + 0.1f, new(0.14f, -0.1f, 0.6f), new(0f, -0.7f, 1f), new(-0.3f, 0.05f, 0.05f), new(-1f, 0.2f, 0f), -8f, 0f, 6f),
+        };
+
         static readonly Key[] ShieldKeys =
         {
             new(0.00f, new(0.14f, 0.12f, 0.62f), Fwd, new(-0.24f, -0.3f, 0.06f), new(0f, -1f, 0.3f), -8f, 0.03f, 2f),
@@ -698,6 +814,16 @@ namespace SuddenMageEncounter
             SpellPose.HeadBack => (HeadBackKeys, SpellPlans.DeathDelay + 0.15f, SpellPlans.DeathDelay + 0.3f, true), // (the body twitching)
             SpellPose.RightHandUp => (RightHandUpKeys, SpellPlans.DevilRaise + 0.15f, SpellPlans.DevilRaise + 0.35f, false),
             SpellPose.TowerPray => (TowerPrayKeys, SpellPlans.TowerPray, SpellPlans.TowerPray + 0.3f, true),
+            SpellPose.AresKneel => (AresKneelKeys, SpellPlans.AresKneel, SpellPlans.AresKneel + 0.3f, true),
+            SpellPose.FinalKneel => (FinalKneelKeys, SpellPlans.FinalKneel, SpellPlans.FinalKneel + 0.3f, true),
+            SpellPose.Jog => (JogKeys, SpellPlans.PowerTime, SpellPlans.PowerTime + 0.2f, false),
+            SpellPose.FlurryPunch => (FlurryKeys, 99f, 99f, false),
+            SpellPose.KnuckleCharge => (KnuckleChargeKeys, 99f, 99f, true),
+            SpellPose.KnuckleSlam => (KnuckleSlamKeys, 0.45f, 0.7f, false),
+            SpellPose.CrossArms => (CrossArmsKeys, 0.9f, 1.2f, false),
+            SpellPose.UncrossArms => (UncrossArmsKeys, 0.35f, 0.6f, false),
+            SpellPose.LdpbCarry => (LdpbCarryKeys, 99f, 99f, false),
+            SpellPose.LdpbMiss => (LdpbMissKeys, 0.4f, 0.65f, false),
             SpellPose.NecroCrouch => (NecroCrouchKeys, SpellPlans.ReviveTime, SpellPlans.ReviveTime + 0.3f, true),
             SpellPose.BiteCrouch => (BiteCrouchKeys, SpellPlans.BiteCrouch, SpellPlans.BiteCrouch + 0.1f, false),
             SpellPose.FlameSpew => (FlameSpewKeys, 99f, 99f, true), // held until it's let go
@@ -730,6 +856,16 @@ namespace SuddenMageEncounter
             SpellPose.RangThrow => (RangThrowKeys, SpellPlans.RangCast + 0.2f, SpellPlans.RangCast + 0.4f, false),
             SpellPose.Flex => (FlexKeys, SpellPlans.StrengthFlex + 0.1f, SpellPlans.StrengthFlex + 0.3f, true),
             SpellPose.BreathLean => (BreathLeanKeys, SpellPlans.BreathLean + SpellPlans.IceBreathTime, SpellPlans.BreathLean + SpellPlans.IceBreathTime + 0.2f, false),
+            SpellPose.TruePoint => (ShieldKeys, 99f, 99f, false),
+            SpellPose.TrueCross => (TrueCrossKeys, 99f, 99f, false),
+            SpellPose.TrueRush => (TrueRushKeys, 99f, 99f, false),
+            SpellPose.TrueGrab => (TrueGrabKeys, 99f, 99f, false),
+            SpellPose.TrueLeap => (TrueLeapKeys, 99f, 99f, false),
+            SpellPose.TrueSlam => (TrueSlamKeys, 0.3f, 0.5f, false),
+            SpellPose.TrueFloat => (TrueFloatKeys, 99f, 99f, false),
+            SpellPose.TrueRaise => (RightHandUpKeys, 99f, 99f, true),
+            SpellPose.TrueClasp => (ClaspKeys, 99f, 99f, false),
+            SpellPose.ClaspBrief => (ClaspKeys, SpellPlans.MarkClasp, SpellPlans.MarkClasp + 0.15f, false),
             _ => (null, 0f, 0f, false),
         };
 
@@ -831,7 +967,7 @@ namespace SuddenMageEncounter
             _lastPose = pose;
             _poseW = Mathf.MoveTowards(_poseW, targetW, dt * (targetW > _poseW ? 7f : 4f));
             // pose over: keep its last frame while the arms fade back to rest
-            if (keys != null) _lastKey = Sample(keys, poseT);
+            if (keys != null) _lastKey = Sample(keys, LoopTime(pose, poseT));
             Key key = _lastKey;
             _twist = Mathf.Lerp(_twist, keys != null ? key.twist * _poseW : 0f, 1f - Mathf.Exp(-20f * dt));
 
@@ -891,11 +1027,14 @@ namespace SuddenMageEncounter
             // ---- legs ----
             // Flowing Cut's charge, Descending Hammer's crouch: down on the right knee (right foot back, left foot forward)
             bool kneel = pose == SpellPose.FlowCharge || pose == SpellPose.HeavenCrouch || pose == SpellPose.HammerLeap && poseT < SpellPlans.HammerCrouch
+                || pose == SpellPose.TrueLeap && poseT < SpellPlans.HammerCrouch || pose == SpellPose.TrueFloat && poseT < SpellPlans.TrueWindup
                 || pose == SpellPose.TowerPray || pose == SpellPose.RifleKneel
                 || pose == SpellPose.RifleFire && poseT < SpellPlans.SebWindup + 0.07f
                 || pose == SpellPose.GraspKneel && poseT < SpellPlans.GraspCast
                 || pose == SpellPose.SkinKneel && poseT < SpellPlans.SkinTime;
             _kneelW = Mathf.MoveTowards(_kneelW, kneel && grounded ? _poseW : 0f, dt * (pose == SpellPose.HammerLeap ? 10f : 6f));
+            // Ares: down on both knees (both feet back under the sunk hips)
+            _kneelsW = Mathf.MoveTowards(_kneelsW, (pose == SpellPose.AresKneel || pose == SpellPose.FinalKneel) && grounded ? _poseW : 0f, dt * 6f);
             SolveLeg(_legL, ref _footL, 0f, dt, origin, frame, moveDir, speed, grounded);
             SolveLeg(_legR, ref _footR, Mathf.PI, dt, origin, frame, moveDir, speed, grounded);
 
@@ -947,11 +1086,19 @@ namespace SuddenMageEncounter
             }
             // gone with Ephemerate: not to be seen; Submerge: head first down into the pool
             var gale = _pc.Status.Value;
-            if (gale.Ephemeral(WorldNet.Now)) _model.localScale = Vector3.one * 0.0001f;
+            // hidden in Demeter's wheat (from everyone not in it with them: you still see yourself): dithered out and back in
+            bool ephem = gale.Ephemeral(WorldNet.Now);
+            _wheatSeen = Mathf.MoveTowards(_wheatSeen, !ephem && WorldNet.HiddenFromMe(_pc, WorldNet.Now) ? 0f : 1f, Time.deltaTime / WheatFadeTime);
+            _bodyFade.Apply(_model, ephem ? 1f : _wheatSeen);
+            if (ephem || _wheatSeen <= 0f) _model.localScale = Vector3.one * 0.0001f;
             else if (gale.SubUntil > WorldNet.Now) Plunge(gale, WorldNet.Now);
             if (_hitScale != grow) { _hitScale = grow; _pc.Hitboxes?.SetRadiusScale(grow); }
             _pc.Hitboxes?.Sync();
         }
+
+        float _wheatSeen = 1f;
+        readonly BodyFade _bodyFade = new();
+        const float WheatFadeTime = 0.4f; // (slipping into or out of hiding in the wheat)
 
         Transform[] _clipBones;
         Vector3[] _clipScale0;
@@ -1119,6 +1266,7 @@ namespace SuddenMageEncounter
 
             Vector3 local = Vector3.Lerp(g, a, _airW);
             if (_kneelW > 0.001f) local += new Vector3(side * 0.02f, 0.02f, side > 0 ? -0.44f : 0.2f) * _kneelW;
+            if (_kneelsW > 0.001f) local += new Vector3(side * 0.03f, 0.02f, -0.42f) * _kneelsW;
             Vector3 world = origin + frame * local;
 
             // plant on uneven ground

@@ -60,6 +60,37 @@ namespace SuddenMageEncounter
             }
         }
 
+        // ------------------------------------------------------------------ True Blade (secret)
+
+        const string BladeKillsKey = "sme_blade_kills";
+        public const int BladeKillsNeeded = 5;
+
+        /// <summary>
+        /// True Blade is being hunted: you own every other Blade card and not it yet. It waits blacked out at the end of
+        /// the Blade cards; blade kills from now on count towards it.
+        /// </summary>
+        public static bool TrueBladeHunt
+        {
+            get
+            {
+                if (Owns(CardId.TrueBlade)) return false;
+                foreach (var c in Cards.All) if (c.element == Element.Blade && c.rarity != Rarity.Secret && !Owns(c.id)) return false;
+                return true;
+            }
+        }
+
+        /// <summary>Players killed with a Blade card since the hunt began.</summary>
+        public static int BladeKills => PlayerPrefs.GetInt(BladeKillsKey, 0);
+
+        /// <summary>The server says we killed a player with a Blade card (counted only while True Blade is being hunted).</summary>
+        public static void CountBladeKill()
+        {
+            if (!TrueBladeHunt || BladeKills >= BladeKillsNeeded) return;
+            PlayerPrefs.SetInt(BladeKillsKey, BladeKills + 1);
+            PlayerPrefs.Save();
+            Changed?.Invoke();
+        }
+
         /// <summary>Adds the cards listed (a pack's cards). Ones you already own change nothing.</summary>
         public static void Add(IEnumerable<CardId> cards)
         {
@@ -73,10 +104,10 @@ namespace SuddenMageEncounter
             Save();
         }
 
-        /// <summary>Admin panel: own every card packs give (secret ones still have to be found).</summary>
+        /// <summary>Admin panel: own every card, secret ones included.</summary>
         public static void AddAll()
         {
-            foreach (var c in Cards.All) if (c.rarity != Rarity.Secret) Owned[(int)c.id] = 1;
+            foreach (var c in Cards.All) Owned[(int)c.id] = 1;
             Save();
         }
 

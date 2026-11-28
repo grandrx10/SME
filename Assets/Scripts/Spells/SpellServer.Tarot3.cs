@@ -27,6 +27,7 @@ namespace SuddenMageEncounter
             public bool scored; // one of them hit someone (the next cast gets one more)
             public readonly Vector3[] lastPos = new Vector3[SpellPlans.StarMax];
             public readonly ulong[] owner = new ulong[SpellPlans.StarMax]; // whose each one is (The Hierophant sends them back as its own)
+            public readonly int[] lastGust = new int[SpellPlans.StarMax];  // the last gust that turned it (once per gust)
         }
         class PendingStars { public PlayerController caster; public double at; }
 
@@ -266,6 +267,48 @@ namespace SuddenMageEncounter
             return true;
         }
 
+        /// <summary>A gust turns flying stars its way (as its caster's own, a full flight again).</summary>
+        static void RedirectStars(GustState g, WorldNet net, System.Func<Vector3, float, bool> inside)
+        {
+            ulong me = g.caster.NetworkObjectId;
+            double now = WorldNet.Now;
+            foreach (var s in StarsS)
+            {
+                if (!net.Stars.TryGetValue(s.id, out var fx)) continue;
+                for (int k = 0; k < fx.stars.Length; k++)
+                {
+                    var b = fx.stars[k];
+                    if (!b.launched || !b.Alive || s.lastGust[k] == g.id) continue;
+                    Vector3 pos = WorldNet.StarPosition(fx, k, now);
+                    if (!inside(pos, SpellPlans.StarRadius)) continue;
+                    s.lastGust[k] = g.id;
+                    s.owner[k] = me;
+                    s.lastPos[k] = pos;
+                    WorldNet.ServerStarLaunch(s.id, k, pos, g.dir.normalized);
+                }
+            }
+        }
+
+        /// <summary>Every enemy star in flight, for Rock Swarm to fly at (or duck out of the way of).</summary>
+        static void GatherStarShots(WorldNet net, List<Shot> into)
+        {
+            foreach (var s in StarsS)
+            {
+                if (!net.Stars.TryGetValue(s.id, out var fx)) continue;
+                for (int k = 0; k < fx.stars.Length; k++)
+                    if (fx.stars[k].launched && fx.stars[k].Alive)
+                        into.Add(new Shot { kind = ShotKind.Star, id = s.id, sub = k, owner = s.owner[k], radius = SpellPlans.StarRadius });
+            }
+        }
+
+        /// <summary>A swarm rock flew into a star: it bursts there.</summary>
+        static void StopStar(int id, int k, Vector3 at)
+        {
+            var net = WorldNet.Instance;
+            if (net == null || !net.Stars.TryGetValue(id, out var fx) || k >= fx.stars.Length || !fx.stars[k].Alive) return;
+            WorldNet.ServerStarEnd(id, k, at, true);
+        }
+
         /// <summary>The Hierophant's wall sends stars back (as its caster's own, a full flight again).</summary>
         static void ReflectStars(HierophantState h, ulong me, WorldNet net, double now)
         {
@@ -330,6 +373,9 @@ namespace SuddenMageEncounter
 
         static void TickSuns(double now, float dt)
         {
+            // ragdolled by anything at all (charging or shining): over
+            foreach (var pc in PlayerController.All)
+                if (pc != null && pc.IsSpawned && pc.IsRagdolled && pc.Status.Value.SunUntil > now) InterruptTarot3(pc, true);
             _suns.Clear();
             foreach (var c in Combatant.Registry) if (c != null && c.IsAlive && c.Status.Value.Sun(now)) _suns.Add(c);
             if (_suns.Count == 0)

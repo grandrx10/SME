@@ -16,8 +16,11 @@ namespace SuddenMageEncounter
         RuneSparks _runes;
         bool _over, _found;
         float _held, _owed;
+        System.Func<bool> _ready;   // (null: always) can it be found yet?
+        System.Func<string> _label; // shown on it while the pointer's over it (True Blade: its kills so far)
+        Text _text;
 
-        public static void Add(RectTransform cell, float width, RectTransform stage, CardId card)
+        public static void Add(RectTransform cell, float width, RectTransform stage, CardId card, System.Func<bool> ready = null, System.Func<string> label = null)
         {
             var layer = UIFactory.Stretch(UIFactory.Rect("Runes", cell));
             var view = CardView.BuildBlackedOut(cell, width);
@@ -30,6 +33,14 @@ namespace SuddenMageEncounter
             s._view = view;
             s._runeLayer = layer;
             s._runes = new RuneSparks(layer);
+            s._ready = ready;
+            s._label = label;
+            if (label != null)
+            {
+                s._text = UIFactory.Text("Count", view, label(), Mathf.RoundToInt(width * 0.11f), TextAnchor.MiddleCenter, Color.white, FontStyle.Bold);
+                UIFactory.Stretch(s._text.rectTransform);
+                s._text.gameObject.SetActive(false);
+            }
         }
 
         public void OnPointerEnter(PointerEventData e) => _over = true;
@@ -42,11 +53,14 @@ namespace SuddenMageEncounter
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
             _held = Mathf.MoveTowards(_held, _over && !DragCard.Dragging ? HoverTime : 0f, dt);
             float k = _held / HoverTime;
-            _view.anchoredPosition = Random.insideUnitCircle * (0.6f + 7f * k * k);
-            _view.localRotation = Quaternion.Euler(0f, 0f, Random.Range(-1f, 1f) * (0.3f + 3f * k));
-            _view.localScale = Vector3.one * (1f + 0.08f * k);
+            // not earned yet (True Blade): only a faint tremble, and runes only while the pointer's on it
+            bool locked = _ready != null && !_ready();
+            float shake = locked ? 0.25f : 1f;
+            _view.anchoredPosition = Random.insideUnitCircle * ((0.6f + 7f * k * k) * shake);
+            _view.localRotation = Quaternion.Euler(0f, 0f, Random.Range(-1f, 1f) * (0.3f + 3f * k) * shake);
+            _view.localScale = Vector3.one * (1f + 0.08f * k * shake);
             // the odd black rune at its edge; a stream of them once it's disturbed
-            _owed += dt * (1.2f + 30f * k);
+            _owed += locked ? (_over ? dt * 8f : 0f) : dt * (1.2f + 30f * k);
             while (_owed >= 1f)
             {
                 _owed -= 1f;
@@ -54,12 +68,18 @@ namespace SuddenMageEncounter
                 _runes.Spit(new Vector2(dir.x * half.x, dir.y * half.y), dir * Random.Range(90f, 180f + 260f * k), Random.Range(20f, 30f), SecretReveal.Rune(), Random.Range(0.5f, 0.8f));
             }
             _runes.Update(dt);
+            if (_text != null)
+            {
+                _text.gameObject.SetActive(_over);
+                if (_over) _text.text = _label();
+            }
             if (_held >= HoverTime) Find();
         }
 
         void Find()
         {
             if (_found || SecretReveal.Playing) return;
+            if (_ready != null && !_ready()) return; // not earned yet: it only trembles
             _found = true;
             SecretReveal.Play(_stage, (RectTransform)transform, _card);
         }

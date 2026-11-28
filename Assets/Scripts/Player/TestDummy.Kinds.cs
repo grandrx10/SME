@@ -10,7 +10,7 @@ namespace SuddenMageEncounter
     /// </summary>
     public partial class TestDummy
     {
-        public enum DummyKind : byte { Plain, Defense, Attack }
+        public enum DummyKind : byte { Plain, Defense, Attack, Ares } // (Ares: never picked with U: DummyKinds counts only the first three)
         public const int DummyKinds = 3;
 
         readonly NetworkVariable<DummyKind> _kind = new();
@@ -40,12 +40,13 @@ namespace SuddenMageEncounter
             get
             {
                 if (!IsAlive || (ViewFlags & NetState.Ragdoll) != 0) return SpellPose.None;
+                if (IsAres) return AresPose;
                 if (Shield.Value.Raised) return SpellPose.ArcaneShield;
                 return WorldNet.Now - _castAt.Value < CastGesture ? SpellPose.FlameCharge : SpellPose.None;
             }
         }
 
-        public override float ViewPoseTime => Shield.Value.Raised ? 1f : (float)(WorldNet.Now - _castAt.Value);
+        public override float ViewPoseTime => IsAres ? AresPoseTime : Shield.Value.Raised ? 1f : (float)(WorldNet.Now - _castAt.Value);
 
         protected override void OnServerDamaged(float amount) => _hurtAt = WorldNet.Now;
 

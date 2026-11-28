@@ -16,7 +16,7 @@ namespace SuddenMageEncounter
     public class SkyWrap : MonoBehaviour
     {
         /// <summary>How much of the bar each fall fills; how long the whole bar takes to drain (s). Full: dead.</summary>
-        public const float FallHeat = 1f / 3f, CoolTime = 10f;
+        public const float FallHeat = 0.35f, CoolTime = 20f;
 
         /// <summary>One body's fall bar: fills <see cref="FallHeat"/> a fall, drains from full in <see cref="CoolTime"/> s.</summary>
         public struct Heat

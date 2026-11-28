@@ -25,7 +25,15 @@ namespace SuddenMageEncounter
 
         public readonly Dictionary<int, PotFx> Pots = new();
 
-        enum BotanyOp : byte { Pot = 140, Drop = 141, Throw = 142, End = 143, Erase = 144, Move = 145 }
+        /// <summary>The Pine Tree's voxel tree rising out of the ground at <see cref="baseCell"/> from <see cref="start"/> (a moving body until it settles).</summary>
+        public class PineFx
+        {
+            public int id; public ulong caster; public Vector3Int baseCell; public Vector3 foot; public double start;
+            public List<VoxelWorld.RemovedCell> cells; public VoxelBody body;
+        }
+        public readonly Dictionary<int, PineFx> Pines = new();
+
+        enum BotanyOp : byte { Pot = 140, Drop = 141, Throw = 142, End = 143, Erase = 144, Move = 145, PineRise = 165, PineSettle = 166 }
 
         static FastBufferWriter NewOp(BotanyOp op, int size) => NewOp((Op)(byte)op, size);
 
@@ -163,6 +171,31 @@ namespace SuddenMageEncounter
             i.Broadcast(Finish(ref w));
         }
 
+        /// <summary>The Pine Tree bursts up out of the ground at <paramref name="baseCell"/> (every peer builds the same tree; what's in its way is smashed out).</summary>
+        public static int ServerPineRise(ulong caster, Vector3Int baseCell, double start)
+        {
+            var i = Instance;
+            if (i == null || !IsServer) return 0;
+            int id = i._nextId++;
+            var w = NewOp(BotanyOp.PineRise, 32);
+            w.WriteValueSafe(id); w.WriteValueSafe(caster); WriteCell(ref w, baseCell); w.WriteValueSafe(start);
+            i.Broadcast(Finish(ref w));
+            return id;
+        }
+
+        /// <summary>Risen: the tree becomes ground like any other (<paramref name="place"/> false: it just goes, a practice chamber reset).</summary>
+        public static void ServerPineSettle(int id, bool place)
+        {
+            var i = Instance;
+            if (i == null || !IsServer) return;
+            var w = NewOp(BotanyOp.PineSettle, 12);
+            w.WriteValueSafe(id); w.WriteValueSafe(place);
+            i.Broadcast(Finish(ref w));
+        }
+
+        /// <summary>Where the rising tree's base cell bottom middle is right now.</summary>
+        public static Vector3 PineFoot(PineFx fx, double now) => fx.foot + Vector3.down * SpellPlans.PineSunk((float)(now - fx.start));
+
         /// <summary>The Sunflower's beam vaporises these cells (white rim, floating away).</summary>
         public static void ServerFlowerErase(List<Vector3Int> cells)
         {
@@ -236,6 +269,52 @@ namespace SuddenMageEncounter
                     }
                     return true;
                 }
+                case BotanyOp.PineRise:
+                {
+                    var fx = new PineFx();
+                    r.ReadValueSafe(out fx.id); r.ReadValueSafe(out fx.caster);
+                    fx.baseCell = ReadCell(ref r);
+                    r.ReadValueSafe(out fx.start);
+                    fx.foot = world.CellMin(fx.baseCell) + new Vector3(0.5f, 0f, 0.5f) * VoxelWorld.Size;
+                    var shape = PotModel.PineVoxels();
+                    // whatever stands where it will be is smashed out of the way first (not what can't be broken)
+                    var clear = new List<Vector3Int>(shape.Count);
+                    fx.cells = new List<VoxelWorld.RemovedCell>(shape.Count);
+                    foreach (var (o, colour) in shape)
+                    {
+                        var c = fx.baseCell + o;
+                        ushort v = world.Get(c);
+                        if (v != 0 && world.IsIndestructible(v)) continue;
+                        if (v != 0) clear.Add(c);
+                        fx.cells.Add(new VoxelWorld.RemovedCell { cell = c, value = world.PlantValue(colour) });
+                    }
+                    world.RemoveCells(clear, removed, true, islands);
+                    if (!Debris.Suppressed)
+                    {
+                        Debris.Spawn(world, removed, fx.foot + Vector3.up * 1.5f, 5f, Vector3.up * 4f, 2, null, 120);
+                        CameraRig.ShakeFrom(fx.foot, 0.6f, SpellPlans.PineRise + 0.2f);
+                        Ripple.Create(fx.foot + Vector3.up * 0.05f, 0.5f, 3.5f, 0.4f, 0.12f);
+                    }
+                    fx.body = VoxelBody.Create(world, fx.id, fx.cells, fx.foot);
+                    fx.body.SetPose(PineFoot(fx, Now), Quaternion.identity);
+                    Pines[fx.id] = fx;
+                    return true;
+                }
+                case BotanyOp.PineSettle:
+                {
+                    r.ReadValueSafe(out int id); r.ReadValueSafe(out bool place);
+                    if (!Pines.TryGetValue(id, out var fx)) return true;
+                    Pines.Remove(id);
+                    if (fx.body != null) Destroy(fx.body.gameObject);
+                    if (!place) return true;
+                    foreach (var c in fx.cells)
+                    {
+                        ushort v = world.Get(c.cell);
+                        if (v != 0 && world.IsIndestructible(v)) continue;
+                        world.Set(c.cell, c.value);
+                    }
+                    return true;
+                }
                 case BotanyOp.Erase:
                 {
                     var cells = ReadCells(ref r);
@@ -249,6 +328,7 @@ namespace SuddenMageEncounter
 
         void AnimateBotany(double now)
         {
+            foreach (var p in Pines.Values) if (p.body != null) p.body.SetPose(PineFoot(p, now), Quaternion.identity);
             if (Pots.Count == 0) return;
             _done.Clear();
             foreach (var p in Pots.Values) if (p.ended >= 0 && now - p.ended > SpellPlans.PotVanish + 1.0) _done.Add(p.id);
@@ -259,6 +339,8 @@ namespace SuddenMageEncounter
         {
             foreach (var p in Pots.Values) if (p.view != null) Destroy(p.view.gameObject);
             Pots.Clear();
+            foreach (var p in Pines.Values) if (p.body != null) Destroy(p.body.gameObject);
+            Pines.Clear();
         }
     }
 }

@@ -15,9 +15,9 @@ namespace SuddenMageEncounter.EditorTools
     [InitializeOnLoad]
     public static class CosmeticConverter
     {
-        const string RootName = "Cosmetics";
-        const string MeshDir = "Assets/SME/Cosmetics/Meshes", MatDir = "Assets/SME/Cosmetics/Materials", PrefabDir = "Assets/Resources/Cosmetics";
-        const string PlayerPath = "Assets/Prefab/NetPlayer.prefab", BodyMatPath = "Assets/SME/Materials/Toon/Lit_Toon.mat";
+        internal const string RootName = "Cosmetics";
+        internal const string MeshDir = "Assets/SME/Cosmetics/Meshes", MatDir = "Assets/SME/Cosmetics/Materials", PrefabDir = "Assets/Resources/Cosmetics";
+        internal const string PlayerPath = "Assets/Prefab/NetPlayer.prefab", BodyMatPath = "Assets/SME/Materials/Toon/Lit_Toon.mat";
         const float Spacing = 2.2f;
 
         static CosmeticConverter()
@@ -148,6 +148,7 @@ namespace SuddenMageEncounter.EditorTools
                 foreach (var s in go.GetComponentsInChildren<CosmeticStand>(true))
                 {
                     if (s.worn == null || s.prefab == null) continue;
+                    SavePairSpot(s);
                     var b = s.prefab.GetComponent<CosmeticBody>();
                     Transform bone = s.worn.parent;
                     while (bone != null && System.Array.IndexOf(CosmeticLook.Bones, bone.name) < 0) bone = bone.parent;
@@ -163,6 +164,29 @@ namespace SuddenMageEncounter.EditorTools
                     EditorUtility.SetDirty(b);
                     PrefabUtility.SavePrefabAsset(s.prefab);
                 }
+        }
+
+        /// <summary>A pair's other half moved on its stand: where it now is on its own bone (and under the first half) is its default.</summary>
+        static void SavePairSpot(CosmeticStand s)
+        {
+            var half = s.worn.Find(CosmeticPair.ChildName);
+            var assetHalf = s.prefab.transform.Find(CosmeticPair.ChildName);
+            var spec = assetHalf != null ? assetHalf.GetComponent<CosmeticPair>() : null;
+            if (half == null || spec == null || s.model == null) return;
+            var bone = Find(s.model, spec.bone);
+            if (bone == null) return;
+            Vector3 pos = bone.InverseTransformPoint(half.position);
+            Quaternion rot = Quaternion.Inverse(bone.rotation) * half.rotation;
+            bool same = (spec.position - pos).sqrMagnitude < 1e-8f && Quaternion.Angle(spec.rotation, rot) < 0.05f
+                && (assetHalf.localPosition - half.localPosition).sqrMagnitude < 1e-8f && Quaternion.Angle(assetHalf.localRotation, half.localRotation) < 0.05f;
+            if (same) return;
+            spec.position = pos;
+            spec.rotation = rot;
+            assetHalf.localPosition = half.localPosition;
+            assetHalf.localRotation = half.localRotation;
+            EditorUtility.SetDirty(spec);
+            EditorUtility.SetDirty(assetHalf);
+            PrefabUtility.SavePrefabAsset(s.prefab);
         }
 
         struct Piece
@@ -183,7 +207,7 @@ namespace SuddenMageEncounter.EditorTools
         }
 
         /// <summary>The model file's own objects, as it was exported: every piece is measured against its animal there.</summary>
-        static Transform Find(Transform root, string name)
+        internal static Transform Find(Transform root, string name)
         {
             foreach (var t in root.GetComponentsInChildren<Transform>(true)) if (t.name == name) return t;
             return null;
@@ -283,7 +307,7 @@ namespace SuddenMageEncounter.EditorTools
         }
 
         /// <summary>A slot's material: the changing colour, or a toon copy of its own.</summary>
-        static Material SlotMaterial(Material own, bool? changing)
+        internal static Material SlotMaterial(Material own, bool? changing)
         {
             bool none = own == null || !AssetDatabase.GetAssetPath(own).StartsWith("Assets/");
             if (changing ?? none) return Changing();
@@ -315,7 +339,7 @@ namespace SuddenMageEncounter.EditorTools
         // ------------------------------------------------------------------ measuring
 
         /// <summary>Every vertex of a renderer where it's posed (world space of wherever it is), added to the lists.</summary>
-        static void Pose(Renderer r, Mesh mesh, List<Vector3> verts, List<Vector3> normals)
+        internal static void Pose(Renderer r, Mesh mesh, List<Vector3> verts, List<Vector3> normals)
         {
             var v = mesh.vertices;
             var n = mesh.normals;
@@ -431,7 +455,7 @@ namespace SuddenMageEncounter.EditorTools
 
         // ------------------------------------------------------------------ stands
 
-        static void MakeStand(Transform root, CosmeticId id, GameObject prefab, Transform model, int index)
+        internal static void MakeStand(Transform root, CosmeticId id, GameObject prefab, Transform model, int index)
         {
             var go = new GameObject(id.ToString());
             Undo.RegisterCreatedObjectUndo(go, "Convert Cosmetics");
@@ -450,7 +474,7 @@ namespace SuddenMageEncounter.EditorTools
             stand.prefab = prefab;
         }
 
-        static void Arrange(Transform root)
+        internal static void Arrange(Transform root)
         {
             int i = 0;
             foreach (Transform c in root)

@@ -61,7 +61,7 @@ namespace SuddenMageEncounter
             icon.texture = CardSymbols.CostIcon(info.costType);
             icon.raycastTarget = false;
             UIFactory.Stretch(icon.rectTransform);
-            var num = UIFactory.Text("Amount", cost, info.costType == CostType.Passive ? "P" : info.cost.ToString(), Mathf.RoundToInt(20 * s), TextAnchor.MiddleCenter, Color.black, FontStyle.Bold);
+            var num = UIFactory.Text("Amount", cost, info.costType == CostType.Passive ? "P" : info.id == CardId.FinalForm ? "X" : info.cost.ToString(), Mathf.RoundToInt(20 * s), TextAnchor.MiddleCenter, Color.black, FontStyle.Bold);
             UIFactory.Stretch(num.rectTransform, 0, info.costType == CostType.Health ? 4 * s : 0, 0, 0);
 
             // symbol (middle)

@@ -62,6 +62,8 @@ namespace SuddenMageEncounter
                 return;
             }
             if (InJaws()) return;
+            if (OnShoulders()) return;
+            if (ByTheHead()) return;
             _laid = false;
             Vector3 error = target.transform.position - _pelvis.position;
             if (error.sqrMagnitude > 25f)
@@ -77,7 +79,103 @@ namespace SuddenMageEncounter
             Tumble();
         }
 
+        bool _shouldered;
+
+        /// <summary>
+        /// L.D.P.B.: limp, lying on its back across the holder's shoulders (its head out to their right): swung there at once,
+        /// then held, the limbs hanging. The two bodies pass through each other meanwhile.
+        /// </summary>
+        bool OnShoulders()
+        {
+            if (!target.IsSpawned || _rest == null) { _shouldered = false; return false; }
+            var st = target.Status.Value;
+            var by = st.Carried(WorldNet.Now) ? WorldNet.FindCombatant(st.CarryBy) : null;
+            if (by == null) { _shouldered = false; return false; }
+            IgnoreHolder(by);
+            _ignoreUntil = Time.time + 0.4f;
+            Vector3 across = Quaternion.Euler(0f, by.ViewYaw, 0f) * Vector3.right;
+            Quaternion lay = Quaternion.LookRotation(Vector3.up, across); // (its front up, its head out to the side)
+            Quaternion turn = lay * Quaternion.Inverse(_rest0);
+            Vector3 hips = SpellPlans.CarryPoint(by);
+            if (!_shouldered)
+            {
+                _shouldered = true;
+                Vector3 pivot = _pelvis.position;
+                foreach (var rb in _bodies)
+                {
+                    if (rb == null) continue;
+                    rb.position = hips + turn * (rb.position - pivot);
+                    rb.rotation = turn * rb.rotation;
+                    rb.linearVelocity = rb.angularVelocity = Vector3.zero;
+                }
+                return true;
+            }
+            Vector3 carry = by.ViewVelocity;
+            for (int i = 0; i < _bodies.Length; i++)
+            {
+                var rb = _bodies[i];
+                if (rb == null) continue;
+                Vector3 r = _rest[i];
+                if (rb != _pelvis && Mathf.Abs(r.x) > 0.18f) continue; // an arm: limp
+                Vector3 want = hips + lay * r;
+                rb.linearVelocity = Vector3.Lerp(rb.linearVelocity, carry + (want - rb.position) * 15f, 0.5f);
+                rb.angularVelocity *= 0.8f;
+            }
+            return true;
+        }
+
         bool _laid;
+        Combatant _ignoring;
+        float _ignoreUntil;
+
+        /// <summary>Collisions off between this body (ragdoll and capsule) and <paramref name="holder"/>'s (null: back on).</summary>
+        void IgnoreHolder(Combatant holder)
+        {
+            if (holder == _ignoring) return;
+            if (_ignoring != null) SetIgnore(_ignoring, false);
+            _ignoring = holder;
+            if (holder != null) SetIgnore(holder, true);
+        }
+
+        void SetIgnore(Combatant other, bool on)
+        {
+            if (other == null) return;
+            var mine = new System.Collections.Generic.List<Collider>(GetComponentsInChildren<Collider>(true));
+            if (target != null) mine.AddRange(target.GetComponentsInChildren<Collider>(true));
+            var theirs = other.GetComponentsInChildren<Collider>(true);
+            foreach (var a in mine)
+            foreach (var b in theirs)
+                if (a != null && b != null && a != b) Physics.IgnoreCollision(a, b, on);
+        }
+
+        void OnDisable() { if (_ignoring != null) IgnoreHolder(null); }
+
+        /// <summary>
+        /// Held up by the head (True Blade 5): the head is pulled into the holder's right hand and stays there as the hand
+        /// rises; the rest hangs and swings below it.
+        /// </summary>
+        bool ByTheHead()
+        {
+            if (_head == null || !target.IsSpawned) return false;
+            var st = target.Status.Value;
+            var by = WorldNet.Now < st.GrabUntil ? WorldNet.FindCombatant(st.GrabBy) : null;
+            // the held body and its holder pass through each other (else it shoves the holder away), until a moment after it's let go
+            if (by != null) { IgnoreHolder(by); _ignoreUntil = Time.time + 0.4f; }
+            else if (_ignoring != null && Time.time > _ignoreUntil) IgnoreHolder(null);
+            if (by == null) return false;
+            Vector3 hand = SpellVisuals.RightHand(by) + Vector3.down * 0.08f;
+            Vector3 err = hand - _head.position;
+            if (err.sqrMagnitude > 25f)
+            {
+                foreach (var rb in _bodies) if (rb != null) rb.position += err; // way off: there at once
+                err = Vector3.zero;
+            }
+            // a stiff spring on the head (it follows the hand, gravity or not); the body below is calmed a little
+            _head.linearVelocity = Vector3.ClampMagnitude(err * 20f, 25f) + by.ViewVelocity;
+            _head.angularVelocity *= 0.5f;
+            foreach (var rb in _bodies) if (rb != null && rb != _head) rb.linearVelocity *= 0.96f;
+            return true;
+        }
         Vector3[] _rest;   // each body's offset from the hips when it was made, in the body's own frame (x: side, y: up, z: front)
         Quaternion _rest0;
 

@@ -280,7 +280,7 @@ namespace SuddenMageEncounter
         void LeapTick(float dt)
         {
             float t = Time.time - _leapStart;
-            if (t > SpellPlans.LeapMaxAir) { EndLeap(); return; } // never came down
+
             // the mouse redirects it freely: the way across turns to wherever you face
             Vector3 h = new(Velocity.x, 0f, Velocity.z);
             Vector3 want = Quaternion.Euler(0f, Yaw, 0f) * Vector3.forward;
@@ -692,6 +692,8 @@ namespace SuddenMageEncounter
         float SpeedScale => (Swifting ? SpellPlans.SwiftSpeedScale : 1f) * (Chilled ? SpellPlans.SlowScale : 1f) * (Strong ? SpellPlans.StrengthSpeed : 1f) * (InBile ? SpellPlans.BileSlow : 1f)
             * (Small ? SpellPlans.SmallSpeed : 1f) * SpellServer.PotSpeed(_pc) * (Concentrating ? SpellPlans.ShotChargeSpeed : 1f)
             * (_pc != null && _pc.IsSpawned && _pc.Status.Value.Under(WorldNet.Now) ? SpellPlans.SubSpeed : 1f)
+            * (_pc != null && _pc.IsSpawned && _pc.Status.Value.Song(WorldNet.Now) ? SpellPlans.SongSpeedScale : 1f) // (Apollo)
+            * (Powered ? SpellPlans.PowerSpeed : 1f) // (Power-Up)
             * SpellPlans.SpeedDemonScale(_pc);
         /// <summary>Shrunk by Smallify Hex: half speed.</summary>
         bool Small => _pc != null && _pc.IsSpawned && _pc.Status.Value.Small(WorldNet.Now);
@@ -699,6 +701,8 @@ namespace SuddenMageEncounter
         bool InBile => IsGrounded && OnBile() && !SpellServer.HoldsDeath(_pc);
         /// <summary>Transformed by Strength.</summary>
         bool Strong => _pc != null && _pc.IsSpawned && _pc.Status.Value.Strong(WorldNet.Now);
+        /// <summary>Power-Up: a second of more speed and jump.</summary>
+        bool Powered => _pc != null && _pc.IsSpawned && _pc.Status.Value.Power(WorldNet.Now);
         /// <summary>Breathed on by Icy Breath: half speed for a moment.</summary>
         bool Chilled => _pc != null && _pc.IsSpawned && _pc.Status.Value.Slowed(WorldNet.Now);
 
@@ -1002,17 +1006,23 @@ namespace SuddenMageEncounter
             // Strength: falling twice as fast, jumping twice as high (twice the speed against twice the gravity)
             float strong = Strong ? SpellPlans.StrengthJump : 1f;
             gravity = _gravity0 * strong;
-            jumpUpSpeed = _jump0 * strong;
+            jumpUpSpeed = _jump0 * strong * (Powered ? SpellPlans.PowerJump : 1f); // (Power-Up: higher)
             if (Concentrating) gravity *= SpellPlans.ShotChargeGravity; // Compressed Shot charging: falling gently
+            if (Floating) gravity *= 0.35f; // True Blade 8: floating down slowly
             HexTick();
             Look();
             if (Held) { Velocity = Vector3.zero; _fallSpeed = 0f; IsGrounded = true; return; }
             if (_pc != null && _pc.IsSpawned && _pc.Status.Value.Eaten(WorldNet.Now)) { EatenTick(); return; }
+            if (_pc != null && _pc.IsSpawned && _pc.Status.Value.Carried(WorldNet.Now)) { CarriedTick(); return; }
+            if (_pc != null && _pc.IsSpawned && WorldNet.Now < _pc.Status.Value.GrabUntil) { GrabTick(); return; }
+
             if (Ephemeral) { EphemTick(dt); return; }
             if (_wasEphem)
             {
-                // back: solid again (not shoved out of what we came back inside: the server decides that), drifting on a little
+                // back: solid again, drifting on a little. Came back inside something: out at the nearest spot we fit
                 _wasEphem = false;
+                Vector3 free = NearestFree(transform.position);
+                if (free != transform.position) { transform.position = free; Moved?.Invoke(free); }
                 _cc.enabled = true;
                 _blinkArrived = Time.time + 0.2f;
                 Velocity *= 0.25f;
@@ -1204,6 +1214,7 @@ namespace SuddenMageEncounter
                 Velocity.x = h.x;
                 Velocity.z = h.z;
                 Velocity.y -= gravity * dt;
+                if (Floating && Velocity.y < -SpellPlans.TrueFloatFall) Velocity.y = -SpellPlans.TrueFloatFall;
                 _fallSpeed = Mathf.Max(_fallSpeed, -Velocity.y);
             }
 
@@ -1299,13 +1310,132 @@ namespace SuddenMageEncounter
 
         public void Ephemerate(float seconds)
         {
-            if (Ragdolled) StandUpNow();
+            // limp across their shoulders (the ragdoll is laid there: LiveRagdoll.OnShoulders); not a combo-break ragdoll
+            if (!Ragdolled) BeginRagdoll();
+            _ragdollUntil = Mathf.Max(_ragdollUntil, Time.time + 0.3f);
             _ephemUntil = Time.time + seconds;
             _wasEphem = true;
             _ephemMirror = Vector3.one;
         }
 
         Vector3 _ephemMirror = Vector3.one;
+
+        /// <summary>
+        /// Ephemerate only passes through breakable ground <see cref="SpellPlans.EphemThrough"/> voxels thick or less (measured
+        /// across the face it goes in by). Thicker, unbreakable voxels, or anything that isn't voxels (meshes left out of the
+        /// voxel world, a train): it bounces off that face (that way reversed from now on), as off the arena's edge.
+        /// Walked in small steps, so no thin wall is skipped. Returns where the body's centre gets to.
+        /// </summary>
+        Vector3 EphemWalls(Vector3 from, Vector3 to, ref Vector3 dir)
+        {
+            var w = VoxelWorld.Current;
+            Vector3 off = _cc.center, step = to - from;
+            float len = step.magnitude, S = VoxelWorld.Size;
+            if (len < 1e-5f) return to;
+            int n = Mathf.Max(1, Mathf.CeilToInt(len / (S * 0.5f)));
+            Vector3 d = step / n, p = from;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 q = p + d;
+                // a solid that isn't voxel ground: bounce off it
+                if (Physics.SphereCast(p + off, 0.2f, d.normalized, out var hit, d.magnitude, Layers.EnvironmentMask, QueryTriggerInteraction.Ignore)
+                    && !VoxelWorld.IsVoxelCollider(hit.collider) && hit.collider.GetComponentInParent<VoxelBody>() == null)
+                {
+                    int ax = 0;
+                    for (int a = 1; a < 3; a++) if (Mathf.Abs(hit.normal[a]) > Mathf.Abs(hit.normal[ax])) ax = a;
+                    if (dir[ax] * hit.normal[ax] < 0f) { _ephemMirror[ax] = -_ephemMirror[ax]; dir[ax] = -dir[ax]; }
+                    return p;
+                }
+                if (w == null) { p = q; continue; }
+                var cp = w.CellOf(p + off);
+                var cq = w.CellOf(q + off);
+                if (cp != cq && !w.IsSolid(cp) && w.IsSolid(cq))
+                {
+                    // the face crossed: the axis that alone takes us into the solid (or else the one we're moving along most)
+                    int axis = -1;
+                    for (int a = 0; a < 3 && axis < 0; a++)
+                    {
+                        if (cp[a] == cq[a]) continue;
+                        var c = cp; c[a] = cq[a];
+                        if (w.IsSolid(c)) axis = a;
+                    }
+                    if (axis < 0)
+                    {
+                        axis = 0;
+                        for (int a = 1; a < 3; a++) if (Mathf.Abs(d[a]) > Mathf.Abs(d[axis])) axis = a;
+                    }
+                    // how thick it is that way (anything unbreakable in it: too thick)
+                    int sign = cq[axis] > cp[axis] ? 1 : -1, thick = 0;
+                    var k = cp; k[axis] = cq[axis];
+                    if (!w.IsSolid(k)) k = cq;
+                    bool hard = false;
+                    while (thick <= SpellPlans.EphemThrough && w.IsSolid(k))
+                    {
+                        if (w.IsIndestructible(w.Get(k.x, k.y, k.z))) { hard = true; break; }
+                        thick++; k[axis] += sign;
+                    }
+                    if (hard || thick > SpellPlans.EphemThrough)
+                    {
+                        _ephemMirror[axis] = -_ephemMirror[axis];
+                        dir[axis] = -dir[axis];
+                        return p; // (stays at the face this frame, heading back out)
+                    }
+                }
+                p = q;
+            }
+            return p;
+        }
+
+        /// <summary>Would the body (its capsule, standing at <paramref name="pos"/>) be inside anything: voxels, or any other solid?</summary>
+        bool BodyBlocked(Vector3 pos)
+        {
+            float r = _cc.radius, h = _cc.height;
+            Vector3 c = pos + _cc.center;
+            float half = Mathf.Max(0f, h * 0.5f - r);
+            if (Physics.CheckCapsule(c + Vector3.down * half, c + Vector3.up * half, r * 0.95f, Layers.EnvironmentMask, QueryTriggerInteraction.Ignore)) return true;
+            // (deep inside the ground no collider surface is touched: ask the voxels themselves)
+            var w = VoxelWorld.Current;
+            if (w == null) return false;
+            var lo = w.CellOf(c + new Vector3(-r, -h * 0.5f, -r));
+            var hi = w.CellOf(c + new Vector3(r, h * 0.5f, r));
+            for (int x = lo.x; x <= hi.x; x++)
+            for (int y = lo.y; y <= hi.y; y++)
+            for (int z = lo.z; z <= hi.z; z++)
+            {
+                Vector3 p = w.CellCenter(new Vector3Int(x, y, z));
+                if (new Vector2(p.x - c.x, p.z - c.z).magnitude > r || Mathf.Abs(p.y - c.y) > h * 0.5f) continue;
+                if (w.IsSolid(x, y, z)) return true;
+            }
+            return false;
+        }
+
+        static readonly Vector3[] _freeDirs = MakeFreeDirs();
+        static Vector3[] MakeFreeDirs()
+        {
+            // straight up first, then round and about (up before down), so the nearest free spot wins
+            var list = new System.Collections.Generic.List<Vector3> { Vector3.up };
+            for (int y = 1; y >= -1; y--)
+            for (int k = 0; k < 8; k++)
+            {
+                float a = k * 45f * Mathf.Deg2Rad;
+                list.Add(new Vector3(Mathf.Cos(a), y * 0.7f, Mathf.Sin(a)).normalized);
+            }
+            list.Add(Vector3.down);
+            return list.ToArray();
+        }
+
+        /// <summary>Back from Ephemerate inside something: out at the nearest spot the whole body fits (else where it is).</summary>
+        Vector3 NearestFree(Vector3 pos)
+        {
+            if (!BodyBlocked(pos)) return pos;
+            for (float d = 0.25f; d <= 8f; d += 0.25f)
+                foreach (var dir in _freeDirs)
+                {
+                    Vector3 q = pos + dir * d;
+                    if (!EphemOut(q) && !BodyBlocked(q)) return q;
+                }
+            return pos;
+        }
 
         /// <summary>Somewhere Ephemerate can't go: out of the arena's sides or top, or down near where we'd fall out.</summary>
         static bool EphemOut(Vector3 p) => ArenaLimits.Outside(p, 0.5f) || p.y < Practice.KillYAt(p) + 2f;
@@ -1332,8 +1462,32 @@ namespace SuddenMageEncounter
                 }
                 next = p;
             }
+            next = EphemWalls(here, next, ref dir);
             transform.position = next;
             Velocity = dir * SpellPlans.EphemSpeed;
+            IsGrounded = false;
+            _fallSpeed = 0f;
+        }
+
+        // ---------------- True Blade ----------------
+
+        float _floatUntil;
+        /// <summary>True Blade 8: drifting down slowly (still steering), until it's over or we're knocked out of it.</summary>
+        public bool Floating => Time.time < _floatUntil && !Ragdolled;
+        public void Float(float seconds) => _floatUntil = Time.time + seconds;
+        public void EndFloat() => _floatUntil = 0f;
+
+        /// <summary>Held up by the head (True Blade 5): wherever the holder's hand is, feet off the ground.</summary>
+        void GrabTick()
+        {
+            // limp the whole time, hanging by the head from the hand (LiveRagdoll holds the head there)
+            {
+                if (!Ragdolled) BeginRagdoll();
+                _ragdollUntil = Mathf.Max(_ragdollUntil, Time.time + 0.3f);
+            }
+            var by = WorldNet.FindCombatant(_pc.Status.Value.GrabBy);
+            if (by != null) transform.position = SpellPlans.TrueGrabPoint(by);
+            Velocity = Vector3.zero;
             IsGrounded = false;
             _fallSpeed = 0f;
         }
@@ -1357,6 +1511,19 @@ namespace SuddenMageEncounter
             var st = _pc.Status.Value;
             // (the body's own collider is off meanwhile: see EatenBodyFx; it would shove its eater about)
             if (WorldNet.PotMouth(st.EatenBy, WorldNet.Now, out var mouth)) transform.position = mouth + Vector3.down * SpellPlans.EatenDrop;
+            Velocity = Vector3.zero;
+            IsGrounded = false;
+            _fallSpeed = 0f;
+        }
+
+        /// <summary>L.D.P.B.: lying limp over someone's shoulders: wherever their shoulders are, nothing of our own.</summary>
+        void CarriedTick()
+        {
+            // limp across their shoulders (the ragdoll is laid there: LiveRagdoll.OnShoulders); not a combo-break ragdoll
+            if (!Ragdolled) BeginRagdoll();
+            _ragdollUntil = Mathf.Max(_ragdollUntil, Time.time + 0.3f);
+            var by = WorldNet.FindCombatant(_pc.Status.Value.CarryBy);
+            if (by != null) transform.position = SpellPlans.CarryPoint(by);
             Velocity = Vector3.zero;
             IsGrounded = false;
             _fallSpeed = 0f;
@@ -1389,7 +1556,8 @@ namespace SuddenMageEncounter
         void HangTick(float dt)
         {
             SetCrouch(false);
-            Velocity = new Vector3(0f, SpellPlans.HangedRise, 0f);
+            // hauled up smoothly: quickly up to speed, easing off to a stop at the top (SpellPlans.HangedSpeed)
+            Velocity = new Vector3(0f, SpellPlans.HangedSpeed((float)(WorldNet.Now - _pc.Status.Value.HangFrom)), 0f);
             _cc.Move(Velocity * dt); // (what the body runs into breaks: the server clears it, see SpellServer.TickHanged)
             IsGrounded = false;
             _fallSpeed = 0f;

@@ -38,7 +38,7 @@ namespace SuddenMageEncounter
         public const float StasisCircle = 0.95f;             // the circles' radius
 
         public const float MindNear = 1.5f, MindReach = 8f;  // how far away the caster counts as close; past the reach it doesn't fill
-        public const float MindFillNear = 2f, MindFillFar = 5f;
+        public const float MindFillNear = 3f, MindFillFar = 6f;  // (+1 s across the board)
         public const float MindTime = 8f, MindBreak = 12f;   // held this long, unless they get this far apart
         public const float MindStep = 0.1f;                  // the bar is filled (and sent) this often
 

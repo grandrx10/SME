@@ -18,8 +18,14 @@ namespace SuddenMageEncounter
         /// The card's symbol. The designer's own drawing (Resources/CardArt/&lt;CardId&gt;.png — the sketch from the
         /// design doc, cleaned up with thicker, smoothed strokes) if there is one; otherwise a vector drawing.
         /// </summary>
-        public static Texture2D Get(CardId id, int size = 256)
+        public static Texture2D Get(CardId id, int size = 256, int level = 0)
         {
+            // True Blade has a drawing for each level it evolves to (TrueBlade2 ... TrueBlade13; level 1 is plain TrueBlade)
+            if (id == CardId.TrueBlade && level > 1)
+            {
+                var lv = Resources.Load<Texture2D>("CardArt/TrueBlade" + level);
+                if (lv != null) return lv;
+            }
             if (Cache.TryGetValue((id, size), out var t) && t != null) return t;
             var drawn = Resources.Load<Texture2D>("CardArt/" + id);
             if (drawn != null)

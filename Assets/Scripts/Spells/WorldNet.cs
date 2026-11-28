@@ -1334,7 +1334,7 @@ namespace SuddenMageEncounter
             var islands = new List<List<VoxelWorld.RemovedCell>>();
 
             // Rock Swarm and Ice Spike (WorldNet.Ground.cs); everything else here
-            if (!ApplyGround(op, ref r, world, removed, islands) && !ApplyArms(op, ref r, world, removed, islands) && !ApplyRang(op, ref r) && !ApplyDeath(op, ref r, world) && !ApplyBotany(op, ref r, world, removed, islands) && !ApplyGale(op, ref r, world, removed, islands) && !ApplyMore(op, ref r, world, removed, islands) && !ApplyTarot3(op, ref r, world, removed, islands) && !ApplyGuns(op, ref r, world, removed, islands) && !ApplyBombs(op, ref r) && !ApplyHex(op, ref r, world, removed, islands) && !ApplyHazards(op, ref r, world) && !ApplyWheel(op, ref r, world, removed, islands))
+            if (!ApplyGround(op, ref r, world, removed, islands) && !ApplyArms(op, ref r, world, removed, islands) && !ApplyRang(op, ref r) && !ApplyTrue(op, ref r, world, removed, islands) && !ApplyDeath(op, ref r, world) && !ApplyBotany(op, ref r, world, removed, islands) && !ApplyCoconut(op, ref r) && !ApplyPantheon(op, ref r, world, removed, islands) && !ApplyMeta(op, ref r, world, removed, islands) && !ApplyGale(op, ref r, world, removed, islands) && !ApplyMore(op, ref r, world, removed, islands) && !ApplyTarot3(op, ref r, world, removed, islands) && !ApplyGuns(op, ref r, world, removed, islands) && !ApplyBombs(op, ref r) && !ApplyHex(op, ref r, world, removed, islands) && !ApplyHazards(op, ref r, world) && !ApplyWheel(op, ref r, world, removed, islands))
             switch (op)
             {
                 case Op.RemoveSphere:
@@ -2186,8 +2186,12 @@ namespace SuddenMageEncounter
             AnimateGuns(now);
             AnimateArms(now);
             AnimateRang(now);
+            AnimateTrue(now);
             AnimateHex(now);
             AnimateBotany(now);
+            AnimateCoconuts(now);
+            AnimatePantheon(now);
+            AnimateMeta(now);
             AnimateGale(now);
             StepMissiles(Time.deltaTime);
 
@@ -2406,6 +2410,7 @@ namespace SuddenMageEncounter
             ClearMoreIn(minX, maxX);
             ClearTarot3In(minX, maxX);
             ClearBombsIn(minX, maxX);
+            ClearPantheonIn(minX, maxX);
             BulletHole.ClearIn(minX, maxX);
         }
 
@@ -2465,9 +2470,13 @@ namespace SuddenMageEncounter
             ClearGuns();
             ClearArms();
             ClearRang();
+            ClearTrue();
             ClearBombs();
             ClearHex();
             ClearBotany();
+            ClearCoconuts();
+            ClearPantheon();
+            ClearMeta();
             ClearGale();
             SpellServer.Reset();
         }

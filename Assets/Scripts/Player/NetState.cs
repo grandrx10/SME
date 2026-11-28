@@ -102,6 +102,26 @@ namespace SuddenMageEncounter
         ParryGuard = 91,     // Parry: the sword held point down in front, on guard
         ParryStab = 92,      // ...deflected: dashing in, a straight stab
         RangThrow = 93,      // Hammerang: the left hand held out... then flung forward, letting the hammer go
+        TruePoint = 94,      // True Blade: the right hand pointed forward
+        TrueCross = 95,      // ...both hands crossed in front, then swept apart
+        TrueRush = 96,       // ...rushing in (Mana Siphon's)
+        TrueGrab = 97,       // ...holding someone up by the head
+        TrueLeap = 98,       // ...crouched, then leaping, one hand cocked back
+        TrueSlam = 99,       // ...landing: the hand swept down
+        TrueFloat = 100,     // ...crouched, then floating, the right hand out and down at the aim
+        TrueRaise = 101,     // ...the right hand raised, glinting
+        TrueClasp = 102,     // ...hands clasped before the ring
+        AresKneel = 103,     // Ares: down on both knees, hands clasped in prayer
+        FinalKneel = 104,    // Final Form: down on both knees, arms spread, sacrificing themself
+        Jog = 105,           // Power-Up: arms pumping fast, as if sprinting
+        FlurryPunch = 106,   // Flurry of Blows: jabs, left and right turn about
+        KnuckleCharge = 107, // Knuckle Down: both fists raised high over the head
+        KnuckleSlam = 108,   // ...driven down into it
+        CrossArms = 109,     // Second Wind: arms folded across the chest
+        UncrossArms = 110,   // ...and opened again
+        LdpbCarry = 111,     // L.D.P.B.: both hands up holding someone over the shoulders
+        LdpbMiss = 112,      // ...a grab at nothing
+        ClaspBrief = 113,    // Check Point: hands clasped together a moment
     }
 
     /// <summary>Owner-authoritative movement snapshot replicated to everyone.</summary>
@@ -153,11 +173,13 @@ namespace SuddenMageEncounter
         /// <see cref="Flow"/>: refilling as normal / not refilling at all (The Chariot) / draining, not refilling (The
         /// Lovers' tether) / refilling, less what the Flame Thrower takes / refilling, less what Death's aura takes.
         /// </summary>
-        public const byte Refill = 0, Held = 1, Draining = 2, Channel = 3, Aura = 4, Sunk = 5;
+        public const byte Refill = 0, Held = 1, Draining = 2, Channel = 3, Aura = 4, Sunk = 5, Punching = 6; // (Punching: Flurry of Blows, draining)
         public float Value;
         public double Time;
-        /// <summary>The Magician: regeneration runs at double speed until this time.</summary>
+        /// <summary>The Magician: on until this time (until it's cancelled: hurt, ragdolled, or hurting someone).</summary>
         public double FastUntil;
+        /// <summary>The Magician: how many enemies are near (each adds <see cref="SpellPlans.MagicianPerEnemy"/> a second).</summary>
+        public byte Near;
         /// <summary>Justice: a little more on top until then (the killer was hurt); and a lot more until then (they were killed).</summary>
         public double GainUntil, SurgeUntil;
         /// <summary>Which way it's going: <see cref="Refill"/>, <see cref="Held"/>, <see cref="Draining"/>, <see cref="Channel"/> or <see cref="Aura"/>.</summary>
@@ -174,8 +196,9 @@ namespace SuddenMageEncounter
             {
                 Held => 0f,
                 Draining => -SpellPlans.LoversDrain,
-                Sunk => 0f, // under Submerge: no regeneration
-                _ => PerSecond * (t < FastUntil ? 2f : 1f) - (Flow == Channel ? SpellPlans.ChannelDrain : Flow == Aura ? SpellPlans.DeathDrain : 0f),
+                Sunk => 0f, // under Submerge (or Second Wind): no regeneration
+                Punching => -SpellPlans.FlurryDrain, // Flurry of Blows: draining, nothing refilling
+                _ => PerSecond + (t < FastUntil ? SpellPlans.MagicianPerEnemy * Near : 0f) - (Flow == Channel ? SpellPlans.ChannelDrain : Flow == Aura ? SpellPlans.DeathDrain : 0f),
             };
             if (t < GainUntil) r += SpellPlans.JusticeGain;
             if (t < SurgeUntil) r += SpellPlans.JusticeSurge / SpellPlans.JusticeSurgeTime;
@@ -211,13 +234,14 @@ namespace SuddenMageEncounter
             s.SerializeValue(ref Value);
             s.SerializeValue(ref Time);
             s.SerializeValue(ref FastUntil);
+            s.SerializeValue(ref Near);
             s.SerializeValue(ref GainUntil);
             s.SerializeValue(ref SurgeUntil);
             s.SerializeValue(ref Flow);
             s.SerializeValue(ref Cap);
         }
 
-        public bool Equals(ManaState o) => Value == o.Value && Time == o.Time && FastUntil == o.FastUntil && GainUntil == o.GainUntil && SurgeUntil == o.SurgeUntil && Flow == o.Flow && Cap == o.Cap;
+        public bool Equals(ManaState o) => Value == o.Value && Time == o.Time && FastUntil == o.FastUntil && Near == o.Near && GainUntil == o.GainUntil && SurgeUntil == o.SurgeUntil && Flow == o.Flow && Cap == o.Cap;
         public override bool Equals(object obj) => obj is ManaState o && Equals(o);
         public override int GetHashCode() => Value.GetHashCode() ^ Time.GetHashCode();
     }
@@ -287,6 +311,24 @@ namespace SuddenMageEncounter
         public double EphemFrom, EphemUntil;
         /// <summary>Submerge: a pool from <see cref="SubFrom"/> (diving in before it) until then (0 = not).</summary>
         public double SubFrom, SubUntil;
+        /// <summary>True Blade 5: held up by the head by <see cref="GrabBy"/> (object id) until then (0 = not).</summary>
+        public ulong GrabBy;
+        public double GrabUntil;
+        /// <summary>Apollo: running faster (its song) until then (0 = not).</summary>
+        public double SongUntil;
+        /// <summary>Power-Up: faster, higher, harder to hurt until then.</summary>
+        public double PowerUntil;
+        /// <summary>Final Form: the form's most life (0 = not in it).</summary>
+        public float FinalMax;
+        /// <summary>DoT: hurting until then (pushed back whenever they're hurt by anything else), by <see cref="DotBy"/>.</summary>
+        public double DotUntil;
+        public ulong DotBy;
+        /// <summary>L.D.P.B.: lying over <see cref="CarryBy"/>'s shoulders until then.</summary>
+        public ulong CarryBy;
+        public double CarryUntil;
+        /// <summary>Second Wind: on (health instead of mana) from <see cref="WindAt"/>; off: back to mana from then.</summary>
+        public bool WindOn;
+        public double WindAt;
 
         public void NetworkSerialize<T>(BufferSerializer<T> s) where T : IReaderWriter
         {
@@ -308,6 +350,9 @@ namespace SuddenMageEncounter
             s.SerializeValue(ref SmallFrom); s.SerializeValue(ref SmallUntil); s.SerializeValue(ref SmallBy);
             s.SerializeValue(ref EatenBy); s.SerializeValue(ref EatenFrom); s.SerializeValue(ref EatenUntil);
             s.SerializeValue(ref EphemFrom); s.SerializeValue(ref EphemUntil); s.SerializeValue(ref SubFrom); s.SerializeValue(ref SubUntil);
+            s.SerializeValue(ref GrabBy); s.SerializeValue(ref GrabUntil); s.SerializeValue(ref SongUntil);
+            s.SerializeValue(ref PowerUntil); s.SerializeValue(ref FinalMax); s.SerializeValue(ref DotUntil); s.SerializeValue(ref DotBy);
+            s.SerializeValue(ref CarryBy); s.SerializeValue(ref CarryUntil); s.SerializeValue(ref WindOn); s.SerializeValue(ref WindAt);
         }
 
         public bool Equals(BodyStatus o) =>
@@ -321,7 +366,10 @@ namespace SuddenMageEncounter
             StasisFrom == o.StasisFrom && StasisUntil == o.StasisUntil && ShatterFrom == o.ShatterFrom && ShatterUntil == o.ShatterUntil && MindFrom == o.MindFrom && MindUntil == o.MindUntil && MindBy == o.MindBy &&
             DeathMarked == o.DeathMarked && BileFrom == o.BileFrom && BileAt == o.BileAt &&
             SmallFrom == o.SmallFrom && SmallUntil == o.SmallUntil && SmallBy == o.SmallBy && EatenBy == o.EatenBy && EatenFrom == o.EatenFrom && EatenUntil == o.EatenUntil &&
-            EphemFrom == o.EphemFrom && EphemUntil == o.EphemUntil && SubFrom == o.SubFrom && SubUntil == o.SubUntil;
+            EphemFrom == o.EphemFrom && EphemUntil == o.EphemUntil && SubFrom == o.SubFrom && SubUntil == o.SubUntil &&
+            GrabBy == o.GrabBy && GrabUntil == o.GrabUntil && SongUntil == o.SongUntil &&
+            PowerUntil == o.PowerUntil && FinalMax == o.FinalMax && DotUntil == o.DotUntil && DotBy == o.DotBy &&
+            CarryBy == o.CarryBy && CarryUntil == o.CarryUntil && WindOn == o.WindOn && WindAt == o.WindAt;
         public override bool Equals(object obj) => obj is BodyStatus o && Equals(o);
         public override int GetHashCode() => HangUntil.GetHashCode() ^ Master.GetHashCode();
 
@@ -336,6 +384,13 @@ namespace SuddenMageEncounter
         public bool Small(double now) => now < SmallUntil;
         /// <summary>Inside a fly trap.</summary>
         public bool Eaten(double now) => now < EatenUntil;
+        public bool Song(double now) => now < SongUntil;
+        public bool Power(double now) => now < PowerUntil;
+        public bool Final => FinalMax > 0f;
+        public bool Dot(double now) => now < DotUntil;
+        public bool Carried(double now) => now < CarryUntil;
+        /// <summary>Second Wind in effect right now (health instead of mana).</summary>
+        public bool Winded(double now) => WindOn ? now >= WindAt : now < WindAt;
         /// <summary>Gone with Ephemerate.</summary>
         public bool Ephemeral(double now) => now >= EphemFrom && now < EphemUntil;
         /// <summary>Under Submerge's pool (not just diving in).</summary>

@@ -4,8 +4,9 @@ using UnityEngine;
 namespace SuddenMageEncounter
 {
     /// <summary>
-    /// An invisible floor that rises from the bottom of the map to its top, eating every voxel it passes (they drop away
-    /// as rubble). From FIGHT (plus <see cref="startAfter"/>) it takes <see cref="riseSeconds"/> to cover the whole map.
+    /// An invisible floor that rises from the bottom of the map to its top (or between the heights you set: tick
+    /// <see cref="customHeights"/> and drag the arrows in the Scene view), eating every voxel it passes (they drop away
+    /// as rubble). From FIGHT (plus <see cref="startAfter"/>) it takes <see cref="riseSeconds"/> to get all the way up.
     /// It touches nothing else: players, projectiles and everything else go straight through it.
     /// The server sends one tiny op per 0.25 m layer (WorldNet.ServerWallLayer), so every machine eats the same layers in
     /// the same order as every other voxel edit; the rubble is local, and thinned out.
@@ -15,9 +16,19 @@ namespace SuddenMageEncounter
     public class RisingWall : MonoBehaviour
     {
         [Tooltip("Seconds after FIGHT that it starts rising.")]
-        public float startAfter = 0f;
-        [Tooltip("Seconds from starting to rise until it's over the whole map.")]
-        public float riseSeconds = 180f;
+        public float startAfter = 60f;
+        [Tooltip("Seconds from starting to rise until it's all the way up.")]
+        public float riseSeconds = 120f;
+        [Tooltip("Rise between the two heights below instead of from the bottom of the map to its top.")]
+        public bool customHeights;
+        [Tooltip("Height it starts rising from (from this object). Scene view: green arrow.")]
+        public float startHeight = 0f;
+        [Tooltip("Height it stops at (from this object). Scene view: red arrow.")]
+        public float stopHeight = 20f;
+
+        /// <summary>The heights it rises between, in the world (custom heights only).</summary>
+        public float StartY => transform.position.y + startHeight;
+        public float StopY => transform.position.y + Mathf.Max(stopHeight, startHeight);
 
         /// <summary>Most layers one frame sends (catching up after a hitch).</summary>
         const int LayersPerFrame = 4;
@@ -61,7 +72,64 @@ namespace SuddenMageEncounter
             if (!Practice.ChamberBounds(slot, out var b)) b = world.ArenaBounds;
             lo = world.CellOf(b.min);
             hi = world.CellOf(b.max);
+            if (customHeights)
+            {
+                lo.y = Mathf.Max(lo.y, world.CellOf(new Vector3(0f, StartY, 0f)).y);
+                hi.y = Mathf.Min(hi.y, world.CellOf(new Vector3(0f, StopY, 0f)).y);
+                if (hi.y < lo.y) return false;
+            }
             return b.size.y > 0f;
+        }
+
+        // ------------------------------------------------------------------ editor: where it starts and stops
+
+        /// <summary>Editor: the map's meshes, all together.</summary>
+        public bool MapBounds(out Bounds b)
+        {
+            b = new Bounds(transform.position, Vector3.zero);
+            var arena = GetComponentInParent<Arena>();
+            if (arena == null) return false;
+            bool any = false;
+            foreach (var mf in Arena.VoxelSources(arena.transform))
+            {
+                var r = mf.GetComponent<MeshRenderer>();
+                if (r == null) continue;
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+            return any;
+        }
+
+        /// <summary>Editor: the heights it rises between right now (the map's bottom and top unless custom).</summary>
+        public void Heights(out float from, out float to)
+        {
+            bool map = MapBounds(out var b);
+            from = customHeights || !map ? StartY : b.min.y;
+            to = customHeights || !map ? StopY : b.max.y;
+        }
+
+        /// <summary>Scene view: where it starts (green) and where it stops (red), as wide as the map.</summary>
+        void OnDrawGizmos()
+        {
+            Vector3 c = transform.position, s = new(60f, 0f, 60f);
+            if (MapBounds(out var b)) { c = b.center; s = new Vector3(b.size.x + 4f, 0f, b.size.z + 4f); }
+            Heights(out float from, out float to);
+            Plane(new Vector3(c.x, from, c.z), s, new Color(0.3f, 1f, 0.4f), "Rising wall: starts here");
+            Plane(new Vector3(c.x, to, c.z), s, new Color(1f, 0.3f, 0.2f), "Rising wall: stops here");
+            Gizmos.color = new Color(1f, 1f, 1f, 0.25f);
+            Gizmos.DrawWireCube(new Vector3(c.x, (from + to) * 0.5f, c.z), new Vector3(s.x, to - from, s.z));
+        }
+
+        static void Plane(Vector3 c, Vector3 size, Color col, string label)
+        {
+            Gizmos.color = new Color(col.r, col.g, col.b, 0.12f);
+            Gizmos.DrawCube(c, size);
+            Gizmos.color = col;
+            Gizmos.DrawWireCube(c, size);
+#if UNITY_EDITOR
+            UnityEditor.Handles.color = col;
+            UnityEditor.Handles.Label(c + new Vector3(-size.x * 0.5f, 0.5f, -size.z * 0.5f), label);
+#endif
         }
 
         static readonly List<Vector3Int> Cells = new();

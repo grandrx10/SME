@@ -5,7 +5,7 @@ namespace SuddenMageEncounter
 {
     /// <summary>
     /// Server rules for Hammerang: 0.3 s with the left hand out (knocked down meanwhile: nothing), then the hammer flies
-    /// straight along the aim for 1 s and comes back to its thrower (through walls), 15 to anyone it meets going out and
+    /// straight along the aim for 1 s and comes back to its thrower (through walls, smashing the breakable voxels it passes: RangSmash), 15 to anyone it meets going out and
     /// again coming back (each once each way). Going out, anything that stops it (ground, a barrier, a bubble, a
     /// Hierophant wall, someone's body) knocks it down: it falls, lies there (1 s, or only a moment after hitting someone),
     /// then comes back. Once thrown it always comes back, whatever happens to its thrower meanwhile (unless they die).
@@ -227,7 +227,36 @@ namespace SuddenMageEncounter
                 WorldNet.ServerHammerHit(victim.transform.position, dir);
                 Hit(victim, me, SpellPlans.RangDamage, victim.transform.position, RangKnockFor(dir), SpellPlans.RangRagdoll, from: r.pos);
             }
+            RangSmash(r.pos, next, dir);
             r.pos = next;
+        }
+
+        static readonly List<Vector3Int> _rangCells = new();
+
+        /// <summary>Coming back it goes through everything: whatever breakable voxels the hammer passes through are smashed out.</summary>
+        static void RangSmash(Vector3 from, Vector3 to, Vector3 dir)
+        {
+            var w = VoxelWorld.Current;
+            if (w == null) return;
+            float rad = SpellPlans.RangRadius;
+            var lo = w.CellOf(Vector3.Min(from, to) - Vector3.one * rad);
+            var hi = w.CellOf(Vector3.Max(from, to) + Vector3.one * rad);
+            _rangCells.Clear();
+            Vector3 seg = to - from;
+            float len2 = Mathf.Max(1e-6f, seg.sqrMagnitude);
+            for (int x = lo.x; x <= hi.x; x++)
+            for (int y = lo.y; y <= hi.y; y++)
+            for (int z = lo.z; z <= hi.z; z++)
+            {
+                var c = new Vector3Int(x, y, z);
+                ushort v = w.Get(c);
+                if (v == 0 || w.IsIndestructible(v)) continue;
+                Vector3 p = w.CellCenter(c);
+                float u = Mathf.Clamp01(Vector3.Dot(p - from, seg) / len2);
+                if ((p - (from + seg * u)).sqrMagnitude > rad * rad) continue;
+                _rangCells.Add(c);
+            }
+            if (_rangCells.Count > 0) WorldNet.ServerSpinSmash(new List<Vector3Int>(_rangCells), dir);
         }
     }
 }
